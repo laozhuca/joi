@@ -17,7 +17,8 @@ from a work folder, they read and write their intermediate files there).
 - `mouth/`: the closing shape, `public/models/mouth.bin`:
   - `align_closed.py` and `lm_closed.py`: align a closed-mouth version of the head and find its landmarks.
   - `close.py`: a smooth landmark morph.
-  - `close2.py`: snaps the face onto the closed surface and tucks the inside of the mouth behind the lips.
+  - `close2.py`: sorts the open mouth's inside from the skin (skin that can be seen from below or from the sides is never inside, so the jaw is not tucked away), snaps the skin onto the closed surface and tucks the inside of the mouth behind the lips. The snap is a soft move (`soft.py`): each wanted step is spread over its neighbours with a Gaussian, 6 then 3 then 1.5 mm wide, and only the last small remainder moves single vertices.
   - `close3.py`: squeezes the remaining gap between the lips shut.
+  - `close4.py`: pushes any of the inside that still reaches the closed surface back behind it.
   - `pack_mouth.py`: writes the file.
   - `measure_mouth.py`: measures `MOUTH` in `avatar.js`.

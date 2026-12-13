@@ -34,16 +34,47 @@ front_o=np.array([Ho.z(x,y) for x,y in HV[reg,:2]])
 hidden=HV[reg,2]<front_o-0.001
 # (hidden counts only near the mouth: the skin under the chin is hidden too)
 interior=inpoly(HV[reg])|(hidden&(HV[reg,1]<Lo[2,1]-0.006)&(inmask(HV[reg],near12)|(HV[reg,1]>0.40)))
+# skin that can be seen from below or from either side is not inside the
+# mouth, whatever the front view says (the cheeks and jaw hide the mouth from
+# those directions): the skin under the jaw is hidden from the front
+sys.path.insert(0,'../bald'); from rast import raster
+def seen_from(V, d):
+  d=np.asarray(d,float); d/=np.linalg.norm(d)
+  z=d; x=np.cross([0,1,0] if abs(d[1])<0.9 else [1,0,0],z); x/=np.linalg.norm(x); y=np.cross(z,x)
+  R=np.stack([x,y,z]); Q=V@R.T
+  P=Q[reg]; pad=0.01; win=(P[:,0].min()-pad,P[:,0].max()+pad,P[:,1].min()-pad,P[:,1].max()+pad)
+  Nn=int((win[1]-win[0])/0.0003)
+  Z,_=raster(Q,HF,None,None,win,Nn,12_000_000)
+  M=Z.shape[0]; c=((P[:,0]-win[0])/(win[1]-win[0])*Nn).astype(int).clip(0,Nn-1); r=((win[3]-P[:,1])/(win[3]-win[2])*M).astype(int).clip(0,M-1)
+  Zm=ndi.maximum_filter(np.nan_to_num(Z,nan=-9),3)
+  return P[:,2]>=Zm[r,c]-0.0015
+seen=np.zeros(len(reg),bool)
+for d in [(0,-1,0),(1,0,0),(-1,0,0),(1,-1,0),(-1,-1,0)]:
+  sv=seen_from(HV,d); print('  seen from',d,(sv&interior).sum(),'of the inside'); seen|=sv
+# (only away from the lips: the mouth's own inside shows through the opening)
+seen&=~inmask(HV[reg],near)
+interior&=~seen
 print('region',len(reg),'interior',interior.sum())
-# snap the outside onto the closed surface (along z), fading out over 25 mm from the mouth
+# the outside snaps onto the closed surface along z, fading out over 25 mm
+# from the mouth; the snap is a soft move (soft.py): each wanted step is
+# spread over the neighbours with a Gaussian, 6 then 3 then 1.5 mm, and only
+# the last small remainder is applied per vertex
+from soft import soft_fit
 outs=reg[~interior]
-fz=np.array([Hc.z(x,y) for x,y in MV[outs,:2]])
-dz=fz-MV[outs,2]; dist=np.abs(np.nan_to_num(dz,nan=1))
 mouthC=np.array([0.003,0.44])
 r=np.hypot((HV[outs,0]-mouthC[0])/1.2,HV[outs,1]-mouthC[1])
-wgt=(1-np.clip((r-0.035)/0.025,0,1))*(dist<0.006)
-MV[outs,2]+=np.nan_to_num(dz)*wgt
-print('snapped: dist mm p50 %.2f p90 %.2f max %.2f'%tuple(np.percentile(dist[wgt>0],[50,90,100])*1000))
+reach=1-np.clip((r-0.035)/0.025,0,1)
+def targets(P):
+  fz=np.array([Hc.z(x,y) for x,y in P[:,:2]])
+  dz=np.nan_to_num(fz-P[:,2]); ok=np.isfinite(fz)&(np.abs(dz)<0.006)
+  T=P.copy(); T[:,2]+=dz*reach
+  C=np.where(ok,1.0,0.0)*reach+(1-reach)   # far away: stay, fully trusted
+  T[~ok]=P[~ok]
+  return T,C
+MV[outs]+=soft_fit(MV[outs],targets,[0.006,0.003,0.0015])
+T,C=targets(MV[outs]); res=np.abs(T[:,2]-MV[outs,2]); fine=(C>0.5)&(res<0.0007)
+MV[outs[fine],2]=T[fine,2]
+print('snap: soft fit on',len(outs),'; final touch on',fine.sum(),'; left p90 %.2f mm'%(np.percentile(res,90)*1000))
 # tuck the inside behind the closed face
 ins=reg[interior]
 from tuck import smooth_tuck

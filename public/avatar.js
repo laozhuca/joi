@@ -217,8 +217,8 @@ export class Avatar {
       t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return t;
     }).catch(() => null);
     const hairP = glb(`${dir}joi-hair.glb?v=12`);
-    const exprP = fetch(`${dir}expressions.bin?v=12`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
-    const mouthP = fetch(`${dir}mouth.bin?v=12`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
+    const exprP = fetch(`${dir}expressions.bin?v=13`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
+    const mouthP = fetch(`${dir}mouth.bin?v=13`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
     const head = await new GLTFLoader().loadAsync(url, (e) => e.total && onProgress(e.loaded / e.total)).then((g) => {
       let mesh; g.scene.traverse((o) => { if (o.isMesh && !mesh) mesh = o; });
       return mesh;
