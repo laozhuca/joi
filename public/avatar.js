@@ -15,8 +15,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SHAPES, shapeAt, emptyShape } from './lipsync.js';
-import { buildMouth } from './mouth.js?v=11';
-import { buildEyes, EYEBALLS } from './eyes.js?v=11';
+import { buildMouth } from './mouth.js?v=12';
+import { buildEyes, EYEBALLS } from './eyes.js?v=12';
 
 const HEIGHT = 0.8;          // bust height after scaling, in metres
 const MARKS = {              // fractions of the height, measured from the top
@@ -44,43 +44,6 @@ const MOUTH = {
 const glsl = (n) => n.toFixed(6);
 const vec2 = ([x, y]) => `vec2(${glsl(x)}, ${glsl(y)})`;
 const vec3 = ([x, y, z]) => `vec3(${glsl(x)}, ${glsl(y)}, ${glsl(z)})`;
-
-// The eyes, measured the same way: the inner and outer corner of each eye opening,
-// how far the upper lid edge rises above the corner-to-corner line in the middle,
-// and how far the lower lid dips below it. lid is the eyelid skin's colour (sRGB).
-const EYES = [
-  { inner: [-0.025, 0.5455], outer: [-0.082, 0.560], up: 0.0145, down: 0.0078,
-    // How the lid moves: how far her 3D lashes may stand out of the skin, how
-    // tall they are in the middle and at the outer corner, how high above the lid
-    // edge the moving skin reaches, and whether to leave hair-coloured points
-    // alone. This eye's outer-corner lashes are long and no hair lies over it;
-    // over the other eye the tips of her fringe hang down onto the lid, so there
-    // anything with the grey of her hair stays put and the lashes are kept short.
-    lid: [0.025, 0.017, 0.027, 0.022], hairTest: 0,
-    // The skin's depth around the eye: a smooth surface fitted under the 3D
-    // eyelashes, so the lashes sticking out of it are left as they are.
-    surface: { at: [-0.054, 0.561], k: [0.12932, 0.23653, 0.24674, -11.33248, 7.50302, 3.9386] } },
-  { inner: [0.044, 0.5413], outer: [0.095, 0.546], up: 0.0150, down: 0.0058,
-    lid: [0.0095, 0.016, 0.016, 0.022], hairTest: 1,
-    surface: { at: [0.0675, 0.561], k: [0.12238, -0.32865, 0.54789, -7.1197, 0.91713, -1.24485] } },
-];
-
-// GLSL for one eye: its frame and the depth of the skin around it at q.
-function eyeFrame(e) {
-  const ax = [e.outer[0] - e.inner[0], e.outer[1] - e.inner[1]];
-  const len = Math.hypot(...ax);
-  const dir = [ax[0] / len, ax[1] / len];
-  let n = [-dir[1], dir[0]];
-  if (n[1] < 0) n = [-n[0], -n[1]];
-  const [a, bx, by, xx, yy, xy] = e.surface.k.map(glsl);
-  return {
-    inner: vec2(e.inner),
-    shape: `${vec2(dir)}, ${vec2(n)}, ${glsl(len)}, ${glsl(e.up)}, ${glsl(e.down)}`,
-    lid: `vec4(${e.lid.map(glsl).join(', ')}), ${glsl(e.hairTest)}`,
-    skin: (q) => `(${a} + ${bx} * (${q}).x + ${by} * (${q}).y + ${xx} * (${q}).x * (${q}).x + ${yy} * (${q}).y * (${q}).y + ${xy} * (${q}).x * (${q}).y)`,
-    at: vec2(e.surface.at),
-  };
-}
 
 // The cat ears: where each joins the head and where its tip is.
 const EARS = [
@@ -237,46 +200,39 @@ export class Avatar {
   }
 
   // onProgress(0..1) reports the download.
-  async load(url = 'models/joi-bust.glb?v=11', onProgress = () => {}) {
-    // The separate face parts (eyeball, lashes, teeth): Meshy models, loaded alongside.
-    const partsDir = url.replace(/joi-bust\.glb.*$/, 'parts/');
-    const partsP = Promise.all(['eyeball', 'lashes', 'teeth'].map((n) => new GLTFLoader().loadAsync(`${partsDir}${n}.glb?v=1`).then((g) => {
+  async load(url = 'models/joi-head.glb?v=12', onProgress = () => {}) {
+    // Her head (a bald Meshy model of her, mouth open) and her hair with the cat
+    // ears (cut from the first, long-haired model) are separate models, both
+    // already in this space: metres, y up from the base of the bust, z towards
+    // the viewer. The face parts (eyeball, lashes, teeth) are Meshy models too.
+    const dir = url.replace(/joi-head\.glb.*$/, '');
+    const glb = (u) => new GLTFLoader().loadAsync(u).then((g) => {
       let mesh; g.scene.traverse((o) => { if (o.isMesh && !mesh) mesh = o; });
-      return [n, { geometry: mesh.geometry, material: mesh.material }];
-    }))).then(Object.fromEntries);
-    const gltf = await new GLTFLoader().loadAsync(url, (e) => e.total && onProgress(e.loaded / e.total));
-    const parts = await partsP;
-    gltf.scene.updateMatrixWorld(true);
+      return mesh;
+    });
+    const partsP = Promise.all(['eyeball', 'lashes', 'teeth'].map((n) => glb(`${dir}parts/${n}.glb?v=1`)
+      .then((m) => [n, { geometry: m.geometry, material: m.material }]))).then(Object.fromEntries);
+    const hairP = glb(`${dir}joi-hair.glb?v=12`);
+    const exprP = fetch(`${dir}expressions.bin?v=12`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
+    const head = await new GLTFLoader().loadAsync(url, (e) => e.total && onProgress(e.loaded / e.total)).then((g) => {
+      let mesh; g.scene.traverse((o) => { if (o.isMesh && !mesh) mesh = o; });
+      return mesh;
+    });
+    const [hair, parts, expressions] = await Promise.all([hairP, partsP, exprP]);
 
-    // Bake every mesh into one space: base of the bust at y=0, centred, HEIGHT tall.
-    const meshes = [];
-    gltf.scene.traverse((o) => o.isMesh && meshes.push(o));
-    const box = new THREE.Box3();
-    for (const m of meshes) {
-      m.geometry = m.geometry.clone().applyMatrix4(m.matrixWorld);
-      m.geometry.computeBoundingBox();
-      box.union(m.geometry.boundingBox);
-    }
-    const size = box.getSize(new THREE.Vector3());
-    const c = box.getCenter(new THREE.Vector3());
-    const s = HEIGHT / size.y;
-    const bake = new THREE.Matrix4().makeScale(s, s, s)
-      .multiply(new THREE.Matrix4().makeTranslation(-c.x, -box.min.y, -c.z));
-
-    const expressions = await fetch(url.replace(/joi-bust\.glb/, 'expressions.bin'))
-      .then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
     this.model = new THREE.Group();
-    for (const m of meshes) {
-      m.geometry.applyMatrix4(bake);
+    for (const [m, face] of [[head, true], [hair, false]]) {
+      m.removeFromParent();
       m.position.set(0, 0, 0); m.quaternion.identity(); m.scale.setScalar(1);
       m.frustumCulled = false;
-      this.patch(m.material);
-      // Mark where the bust is drawn, so the eyeballs show only through the eye holes.
+      this.patch(m.material, face);
+      // Mark where she is drawn, so the eyeballs show only through the eye holes.
       Object.assign(m.material, { stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
       m.onBeforeRender = (r, s, camera) => this.eyesInView(camera);
       this.model.add(m);
     }
-    this.addExpressions(meshes[0].geometry, expressions);
+    this.head = head; this.hair = hair;
+    this.addExpressions(head.geometry, expressions);
     this.scene.add(this.model);
     this.model.updateMatrixWorld(true);
 
@@ -290,13 +246,10 @@ export class Avatar {
     this.inside = buildMouth(MOUTH, parts.teeth);
     this.inside.group.matrixAutoUpdate = false;
     this.model.add(this.inside.group);
+    this.inside.group.visible = false;   // TODO: the head has its own mouth inside
 
     // Eyeballs and eyelids, also carried by the head.
-    this.eyes = buildEyes((i, x, y) => {
-      const { at, k } = EYES[i].surface;
-      const qx = x - at[0], qy = y - at[1];
-      return k[0] + k[1] * qx + k[2] * qy + k[3] * qx * qx + k[4] * qy * qy + k[5] * qx * qy;
-    }, parts);
+    this.eyes = buildEyes(parts);
     this.eyes.group.matrixAutoUpdate = false;
     this.model.add(this.eyes.group);
     this.uniforms.uEyeMask0.value = this.eyes.masks[0];
@@ -330,7 +283,9 @@ export class Avatar {
   }
 
   // Bend the neck and shape the mouth in the material's shaders.
-  patch(material) {
+  // face: the head (mouth, expressions, eye holes); otherwise her hair, which
+  // only moves with the head, ears and shoulders.
+  patch(material, face = true) {
     const [cx, cy] = MOUTH.center.map(glsl);
     const [ux, uy] = [Math.cos(MOUTH.angle), Math.sin(MOUTH.angle)].map(glsl);
     const poly = (c, x) => c.reduce((acc, k) => `(${acc}) * ${x} + ${glsl(k)}`, '0.0');
@@ -347,6 +302,26 @@ export class Avatar {
       uniform vec2 uBlink;   // each eye: 0 open .. 1 shut
       // How high the lid edge rises at t (0 inner corner .. 1 outer corner).
       float lidBump(float t) { return pow(sin(3.14159 * clamp((t + 0.06) / 1.12, 0.0, 1.0)), 0.6); }`;
+    // Anything behind an eyeball as seen from the camera (the inside of the
+    // head, her hair at the back) is cut away, so the eyeball shows through the
+    // eye hole.
+    const behindEyes = `            vec3 P = -vViewPosition;
+            // Skin round the opening may sit well behind a ball's front and stays;
+            // the inside of the head seen through the hole (back faces) does not.
+            float tol = gl_FrontFacing ? 0.025 : 0.001;
+            for (int i = 0; i < 2; i++) {
+              vec3 C = uEyeView[i];
+              float R2 = i == 0 ? ${glsl(EYEBALLS[0].radius ** 2)} : ${glsl(EYEBALLS[1].radius ** 2)};
+              if (isOrthographic) {
+                vec2 d = P.xy - C.xy;
+                float h = R2 - dot(d, d);
+                if (h > 0.0 && P.z < C.z + sqrt(h) - tol) discard;
+              } else {
+                vec3 D = normalize(P);
+                float b = dot(D, C), disc = b * b - dot(C, C) + R2;
+                if (disc > 0.0 && b - sqrt(disc) < length(P) - tol) discard;
+              }
+            }`;
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.uniforms);
       shader.vertexShader = shader.vertexShader
@@ -356,38 +331,12 @@ export class Avatar {
           uniform mat4 uEarL, uEarR;
           uniform vec2 uShrug;   // how far each shoulder is raised
           uniform float uExp[${EXPRESSIONS.length}];
-          ${EXPRESSIONS.map((n, i) => `attribute vec3 aExp${i};`).join(' ')}
+          ${face ? EXPRESSIONS.map((n, i) => `attribute vec3 aExp${i};`).join(' ') : ''}
           #ifdef USE_MAP
             uniform sampler2D map;
           #endif
           ${common}
           float headWeight(vec3 p) { return smoothstep(uNeck.x, uNeck.y, p.y); }
-          // The bust's own upper 3D eyelashes are folded back into the skin at the edge of
-          // the lid, where they read as eyeliner: her lashes are a separate model
-          // that moves with the eyelid (eyes.js).
-          // skinZ: the depth of the skin under p; reach4: how far lashes may stand
-          // out of the skin, their height in the middle and at the outer corner;
-          // hairTest: 1 to leave hair-coloured points alone; hair: 1 where the
-          // texture has the grey of her hair.
-          vec3 retract(vec3 p, float blink, vec2 inner, vec2 dir, vec2 n, float len, float up, float down, float skinZ, vec4 reach4, float hairTest, float hair) {
-            vec2 q = p.xy - inner;
-            float t = dot(q, dir) / len;
-            if (t < -0.25 || t > 1.3) return p;
-            float h = dot(q, n);
-            float open = up * lidBump(t);
-            float rise = p.z - skinZ;           // how far the point stands out of the skin
-            float notHair = 1.0 - hair * hairTest;
-            float lashOut = smoothstep(0.0015, 0.003, rise) * smoothstep(-0.009, -0.004, rise)
-                          * (1.0 - smoothstep(reach4.x, reach4.x + 0.003, rise)) * notHair;
-            if (lashOut <= 0.0) return p;
-            float tall = mix(reach4.y, reach4.z, smoothstep(0.8, 1.05, t));
-            float w = lashOut * smoothstep(open - 0.004, open - 0.001, h) * (1.0 - smoothstep(open + tall + 0.004, open + tall + 0.012, h))
-                    * smoothstep(-0.2, -0.05, t) * (1.0 - smoothstep(1.2, 1.3, t));
-            if (blink < 0.001) return p;
-            float k = smoothstep(0.0, 0.3, blink) * w;
-            vec2 xy = p.xy + n * (open + (h - open) * 0.08 - h) * k;
-            return vec3(xy, mix(p.z, skinZ - 0.004, k));
-          }
           // How much a point belongs to an ear: along the ear from its base to
           // its tip, and close to that line.
           float earWeight(vec3 p, vec3 base, vec3 tip) {
@@ -405,13 +354,6 @@ export class Avatar {
           {
             vec3 p = transformed;
             vRest = p;
-            float hair = 0.0;
-            #ifdef USE_MAP
-              // Her hair is a light grey in the texture.
-              vec3 hc = textureLod(map, vMapUv, 1.0).rgb;
-              hair = smoothstep(0.45, 0.6, min(hc.g, hc.b));
-            #endif
-            ${EYES.map((e, i) => { const f = eyeFrame(e); return `p = retract(p, 1.0, ${f.inner}, ${f.shape}, ${f.skin(`p.xy - ${f.at}`)}, ${f.lid}, hair);`; }).join('\n            ')}
             // Shrugging: each shoulder rises (and draws in a little), from the
             // side of the neck out, fading into the chest below and stopping
             // under her hair.
@@ -423,6 +365,7 @@ export class Avatar {
             }
             p = mix(p, (uEarL * vec4(p, 1.0)).xyz, ear0(position));
             p = mix(p, (uEarR * vec4(p, 1.0)).xyz, ear1(position));
+            ${face ? `
             // Mouth coordinates: s along the corner-to-corner line, v across it.
             vec2 du = vec2(${ux}, ${uy});
             vec2 dv = vec2(-du.y, du.x);
@@ -464,6 +407,7 @@ export class Avatar {
             vMouth = vec3(s, vr + mix(-down, up, above), w);
             // Facial expressions.
             ${EXPRESSIONS.map((n, i) => `p += uExp[${i}] * aExp${i};`).join(' ')}
+            ` : 'vMouth = vec3(9.0, 0.0, 0.0);'}
             transformed = mix(p, (uHead * vec4(p, 1.0)).xyz, headWeight(position));
           }`);
       shader.fragmentShader = shader.fragmentShader
@@ -474,9 +418,11 @@ export class Avatar {
           ${common}
           float mouthInside = 0.0;
           uniform sampler2D uEyeMask0, uEyeMask1;
-          uniform vec3 uEyeView[2];   // the eyeballs' centres, in view space
-          float eyeBall(vec2 xy, vec3 c, float r) { vec2 d = xy - c.xy; return c.z + sqrt(max(r * r - dot(d, d), 0.0)); }`)
-        .replace('#include <map_fragment>', `#include <map_fragment>
+          uniform vec3 uEyeView[2];   // the eyeballs' centres, in view space`)
+        .replace('#include <map_fragment>', !face ? `#include <map_fragment>
+          {
+${behindEyes}
+          }` : `#include <map_fragment>
           {
             // Between the parted lips: cut the skin away so the teeth and the
             // inside of the mouth behind it show, with a dark rim at the lip edge.
@@ -492,31 +438,17 @@ export class Avatar {
           }
           {
             // The painted eyes are cut away where the eyeballs (eyes.js) show
-            // instead.
+            // instead: all of the face inside the mask, in front of the ball's
+            // centre (the skin there may sit a few mm in front of the ball).
             ${EYEBALLS.map((e, i) => {
               const [x0, y0, x1, y1] = e.box;
               return `{
               vec2 uv = (vRest.xy - ${vec2([x0, y0])}) / ${vec2([x1 - x0, y1 - y0])};
-              if (uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0 && vRest.z < eyeBall(vRest.xy, ${vec3(e.center)}, ${glsl(e.radius)}) + 0.0015
+              if (uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0 && vRest.z > ${glsl(e.center[2])}
                   && texture2D(uEyeMask${i}, uv).r > 0.5) discard;
             }`;
             }).join('\n            ')}
-            // Anything behind an eyeball as seen from the camera (the inside of
-            // the head through the eye holes) is cut away too.
-            vec3 P = -vViewPosition;
-            for (int i = 0; i < 2; i++) {
-              vec3 C = uEyeView[i];
-              float R2 = ${glsl(EYEBALLS[0].radius ** 2)};
-              if (isOrthographic) {
-                vec2 d = P.xy - C.xy;
-                float h = R2 - dot(d, d);
-                if (h > 0.0 && P.z < C.z + sqrt(h) - 0.002) discard;
-              } else {
-                vec3 D = normalize(P);
-                float b = dot(D, C), disc = b * b - dot(C, C) + R2;
-                if (disc > 0.0 && b - sqrt(disc) < length(P) - 0.002) discard;
-              }
-            }
+            ${behindEyes}
           }`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
           roughnessFactor = mix(roughnessFactor, 0.85, mouthInside);`)
