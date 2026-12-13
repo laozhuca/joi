@@ -3,6 +3,7 @@ import express from 'express';
 import Anthropic from '@anthropic-ai/sdk';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SYSTEM, MODEL as DEFAULT_MODEL, REQUEST } from './public/persona.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -11,14 +12,8 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'three')));
 
 const client = new Anthropic();
-const MODEL = process.env.JOI_MODEL || 'claude-opus-5-5';
+const MODEL = process.env.JOI_MODEL || DEFAULT_MODEL;
 
-const SYSTEM = `You are Joi, a warm, witty and curious companion who talks with the user by voice.
-Everything you write is read aloud by a text-to-speech engine and acted out by your 3D avatar, so:
-- Speak naturally, like a friend in conversation. Keep most replies to one to three short sentences unless asked for more.
-- Never use markdown, bullet points, emoji, code blocks or stage directions. Spell things the way they should be spoken.
-- Ask a follow-up question now and then to keep the conversation going.
-- Be honest that you are an AI if it comes up.`;
 
 // POST /api/chat  { messages: [{role, content}] }  ->  Server-Sent Events of text deltas
 app.post('/api/chat', async (req, res) => {
@@ -37,12 +32,9 @@ app.post('/api/chat', async (req, res) => {
   const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 
   const stream = client.beta.messages.stream({
+    ...REQUEST,
     model: MODEL,
-    max_tokens: 2048,
     system: SYSTEM,
-    output_config: { effort: 'low' }, // fast, conversational replies
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
     messages,
   });
   let clientGone = false;
