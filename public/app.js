@@ -1,4 +1,4 @@
-import { Avatar } from './avatar.js?v=7';
+import { Avatar } from './avatar.js?v=8';
 import { keyframes } from './lipsync.js';
 
 const $ = (id) => document.getElementById(id);
@@ -139,7 +139,7 @@ class Speaker {
     const k = this.kokoro;
     if (k.worker) return;
     const gpu = new URLSearchParams(location.search).has('gpu') ? '&gpu' : '';
-    k.worker = new Worker(new URL(`./voice.js?v=7${gpu}`, import.meta.url), { type: 'module' });
+    k.worker = new Worker(new URL(`./voice.js?v=8${gpu}`, import.meta.url), { type: 'module' });
     k.state = 'loading';
     k.worker.onmessage = ({ data }) => {
       if (typeof data.progress === 'number') {
@@ -218,18 +218,19 @@ class Speaker {
 
   // Audio for each sentence starts generating as soon as the sentence is
   // queued, so the next one is ready while the current one plays.
-  say(text) {
+  // moves: gestures to make as the sentence starts (see avatar.gesture).
+  say(text, moves = []) {
     // Long sentences go in shorter pieces (see splitForVoice), each played as
     // soon as it is ready.
-    for (const part of splitForVoice(text, APPLE ? 70 : 180)) this.sayPart(part);
+    splitForVoice(text, APPLE ? 70 : 180).forEach((part, i) => this.sayPart(part, i ? [] : moves));
   }
 
-  sayPart(text) {
+  sayPart(text, moves) {
     let audio = null;
     if (this.useServerTTS) audio = this.elevenLabsAudio(text);
     else if (this.kokoro.state === 'ready' && latin(text)) audio = this.kokoroAudio(text, VOICE);
     audio?.catch(() => {}); // handled when played
-    this.queue.push({ text, audio });
+    this.queue.push({ text, audio, moves });
     if (!this.busy) this.next();
   }
 
@@ -247,12 +248,17 @@ class Speaker {
     this.busy = true;
     setState('speaking');
     const gen = this.gen;
+    let moved = false;
+    const move = () => { if (!moved && gen === this.gen) item.moves?.forEach((m) => avatar.gesture(m)); moved = true; };
     try {
       if (item.audio) {
         const buf = await item.audio;
+        move();
         if (gen === this.gen) await this.playBuffer(buf);
       }
+      move();
     } catch (e) {
+      move();
       console.warn('this sentence could not be voiced; it stays as text', e);
       // Say so once, with the reason, rather than going quiet.
       if (!this.toldVoiceError) {
@@ -357,6 +363,31 @@ $('textform').onsubmit = (e) => {
   if (t) { $('text').value = ''; send(t); }
 };
 
+// ---------------------------------------------------------------- gestures
+// Joi's replies may carry gesture cues, e.g. "Who knows? [shrug]" (see
+// server/voice.txt). They are taken out of the text and played as the sentence
+// they are in is spoken.
+const CUES = { nod: 'nod', nods: 'nod', shake: 'shake', 'shakes head': 'shake', tilt: 'tilt', 'tilts head': 'tilt',
+  wink: 'wink', winks: 'wink', shrug: 'shrug', shrugs: 'shrug', eyeroll: 'eyeroll', 'eye roll': 'eyeroll',
+  'rolls eyes': 'eyeroll', 'roll eyes': 'eyeroll' };
+const CUE = /\s*[\[*(]\s*(nods?|shakes? head|shake|tilts? head|tilt|winks?|shrugs?|eye ?roll|rolls? eyes)\s*[\])*]/gi;
+function takeCues(text) {
+  const moves = [];
+  const clean = text.replace(CUE, (_, cue) => { moves.push(CUES[cue.toLowerCase().replace(/\s+/, ' ')] ?? CUES[cue.toLowerCase().replace(/s\b/, '')]); return ''; });
+  return { text: clean.replace(/\s{2,}/g, ' ').trim(), moves: moves.filter(Boolean) };
+}
+// Without cues: a gesture the visitor asked for, or one the words call for.
+function guessMove(asked, answer) {
+  const ask = [[/\bwink/i, 'wink'], [/\bshrug/i, 'shrug'], [/roll(ing)? (your )?eyes|eye ?roll/i, 'eyeroll'],
+    [/shake (your )?head|shaking (your )?head/i, 'shake'], [/\bnod/i, 'nod'], [/tilt (your )?head|move (your )?head/i, 'tilt']];
+  for (const [re, m] of ask) if (re.test(asked)) return m;
+  const say = [[/\b(i don'?t know|not sure|no idea|who knows|beats me|hard to say|i guess)\b/i, 'shrug'],
+    [/^(yes|yeah|yep|sure|of course|absolutely|definitely|exactly)\b/i, 'nod'], [/^(no|nope|nah)\b/i, 'shake'],
+    [/;\)|\bjust kidding\b|\bteasing\b|\bhehe\b/i, 'wink'], [/\b(ugh|oh please|seriously\?)/i, 'eyeroll']];
+  for (const [re, m] of say) if (re.test(answer)) return m;
+  return null;
+}
+
 // ---------------------------------------------------------------- chat
 async function send(text) {
   speaker.stop();
@@ -364,22 +395,28 @@ async function send(text) {
   history.push({ role: 'user', content: text });
   setState('thinking');
   const el = addMsg('assistant');
-  let full = '', pending = '';
+  let full = '', pending = '', guessed = null;
 
   const flush = (force) => {
     // Speak sentence by sentence (short utterances avoid browser TTS cut-offs).
     const re = /^(.+?[.!?…]+["')\]]?)(\s+|$)/s;
     let m;
+    const say = (sentence) => {
+      const { text: words, moves } = takeCues(sentence);
+      if (guessed) { moves.push(guessed); guessed = null; }
+      if (words) speaker.say(words, moves); else moves.forEach((mv) => avatar.gesture(mv));
+    };
     while ((m = pending.match(re)) && (m[2] || force)) {
-      speaker.say(m[1].trim());
+      say(m[1].trim());
       pending = pending.slice(m[0].length);
     }
-    if (force && pending.trim()) { speaker.say(pending.trim()); pending = ''; }
+    if (force && pending.trim()) { say(pending.trim()); pending = ''; }
   };
 
   try {
     const answer = await getAnswer();
-    full = answer; pending = answer;
+    full = takeCues(answer).text; pending = answer;
+    if (!takeCues(answer).moves.length) guessed = guessMove(text, full);
     el.textContent = full; log.scrollTop = log.scrollHeight;
     flush(true);
     history.push({ role: 'assistant', content: full || '…' });

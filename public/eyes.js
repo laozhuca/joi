@@ -184,9 +184,10 @@ export function buildEyes(skinAt) {
   });
 
   const tmp = new THREE.Vector3();
-  // b: how shut the lids are, 0..1. gaze: (yaw, pitch) in radians.
-  function update(b, gaze) {
+  // blinks: how shut each lid is, 0..1 (or one number for both). gaze: (yaw, pitch) in radians.
+  function update(blinks, gaze) {
     for (const E of eyes) {
+      const b = Array.isArray(blinks) ? blinks[E.i] : blinks;
       E.pivot.rotation.set(-gaze.y, gaze.x, 0);
       const show = b > 0.004;
       E.lid.visible = E.fringe.visible = show;

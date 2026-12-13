@@ -88,6 +88,47 @@ const EARS = [
   { base: [0.160, 0.685, 0.03], tip: [0.237, 0.745, 0.045] },
 ];
 
+// Gestures: how long each lasts (s), and what it does x seconds in. s collects
+// head turns (radians: nod is down, turn to her left, tilt), each eye's lid,
+// each shoulder's lift (metres), an eye direction with its weight, and a smile.
+const ease = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+// Up over rise seconds, held, down over fall seconds.
+const env = (x, rise, hold, fall) => (x < rise ? ease(x / rise) : x < rise + hold ? 1 : 1 - ease((x - rise - hold) / fall));
+const GESTURES = { nod: 0.9, shake: 1.05, tilt: 1.7, wink: 0.6, eyeroll: 1.5, shrug: 1.3 };
+const GESTURE_MOVES = {
+  // Two nods.
+  nod(x, s) { s.nod += 0.11 * Math.sin(Math.PI * x / 0.45) ** 2; },
+  // Shaking her head: three swings, smaller each time.
+  shake(x, s) { s.turn += 0.17 * Math.sin((2 * Math.PI * x) / 0.5) * (1 - x / 1.05) * ease(x / 0.1); },
+  // Head to one side, curious.
+  tilt(x, s, side) { s.tilt += 0.17 * side * env(x, 0.3, 0.9, 0.5); s.nod -= 0.02 * env(x, 0.3, 0.9, 0.5); },
+  // One eye shut, a smile, the head leaning towards it.
+  wink(x, s, side) {
+    const e = env(x, 0.09, 0.2, 0.2);
+    s.wink[side < 0 ? 0 : 1] = e;
+    s.tilt += 0.06 * -side * env(x, 0.15, 0.25, 0.2);
+    s.smile = Math.max(s.smile, 0.6 * env(x, 0.12, 0.3, 0.18));
+  },
+  // The eyes swing up and across the top from one side to the other, the
+  // head tipping back a touch.
+  eyeroll(x, s, side) {
+    const p = x / 1.5;
+    const a = Math.PI * (side > 0 ? 1 - ease((p - 0.12) / 0.7) : ease((p - 0.12) / 0.7));
+    const r = env(x, 0.25, 0.9, 0.35);
+    s.gaze = Object.assign(new THREE.Vector2(0.11 * Math.cos(a), 0.11 * Math.sin(a)), { w: r });
+    s.nod -= 0.05 * env(x, 0.35, 0.7, 0.45);
+    s.tilt += 0.04 * side * env(x, 0.35, 0.7, 0.45);
+  },
+  // Both shoulders up, the head a little to one side.
+  shrug(x, s, side) {
+    const e = env(x, 0.22, 0.4, 0.5);
+    s.shrug[0] = s.shrug[1] = 0.03 * e;
+    s.tilt += 0.07 * side * e;
+    s.nod -= 0.02 * e;
+    s.smile = Math.max(s.smile, 0.3 * e);
+  },
+};
+
 export class Avatar {
   constructor(canvas) {
     this.level = 0;        // current smoothed voice level 0..1
@@ -129,7 +170,8 @@ export class Avatar {
       uNeck: { value: new THREE.Vector2() },   // (bottom y, top y) of the neck blend
       uMouth: { value: new THREE.Vector4() },  // jaw, lift, wide, round (see lipsync.js)
       uMouth2: { value: new THREE.Vector2() }, // press, fv
-      uBlink: { value: 0 },                    // 0 open .. 1 shut
+      uBlink: { value: new THREE.Vector2() },  // each eye: 0 open .. 1 shut
+      uShrug: { value: new THREE.Vector2() },  // how far each shoulder is raised (m)
       uEarL: { value: new THREE.Matrix4() },   // each ear's twitch
       uEarR: { value: new THREE.Matrix4() },
       uEyeMask0: { value: null },              // where each painted eye is cut away
@@ -138,6 +180,7 @@ export class Avatar {
     };
     this.gaze = { now: new THREE.Vector2(), goal: new THREE.Vector2(), next: 1 };
     this.blink = { next: 2, start: -1, double: false };
+    this.gestures = [];
     this.ears = EARS.map(() => ({ next: 3 + Math.random() * 4, start: -1, back: 0, side: 0, pose: new THREE.Vector2() }));
     this.shape = emptyShape();   // the mouth shape now
     this.goal = emptyShape();    // the shape it is moving towards
@@ -258,7 +301,7 @@ export class Avatar {
       // The upper and lower edges of the opening, measured from the lip line.
       float upperEdge(float s) { return (uMouth.y + 0.12 * uMouth.x) * lens(s); }
       float lowerEdge(float s) { return -(uMouth.x - 0.0035 * uMouth2.y) * lens(s); }
-      uniform float uBlink;  // 0 open .. 1 shut
+      uniform vec2 uBlink;   // each eye: 0 open .. 1 shut
       // How high the lid edge rises at t (0 inner corner .. 1 outer corner).
       float lidBump(float t) { return pow(sin(3.14159 * clamp((t + 0.06) / 1.12, 0.0, 1.0)), 0.6); }`;
     material.onBeforeCompile = (shader) => {
@@ -268,6 +311,7 @@ export class Avatar {
           uniform mat4 uHead;
           uniform vec2 uNeck;
           uniform mat4 uEarL, uEarR;
+          uniform vec2 uShrug;   // how far each shoulder is raised
           #ifdef USE_MAP
             uniform sampler2D map;
           #endif
@@ -279,8 +323,8 @@ export class Avatar {
           // out of the skin, their height in the middle and at the outer corner;
           // hairTest: 1 to leave hair-coloured points alone; hair: 1 where the
           // texture has the grey of her hair.
-          vec3 retract(vec3 p, vec2 inner, vec2 dir, vec2 n, float len, float up, float down, float skinZ, vec4 reach4, float hairTest, float hair) {
-            if (uBlink < 0.001) return p;
+          vec3 retract(vec3 p, float blink, vec2 inner, vec2 dir, vec2 n, float len, float up, float down, float skinZ, vec4 reach4, float hairTest, float hair) {
+            if (blink < 0.001) return p;
             vec2 q = p.xy - inner;
             float t = dot(q, dir) / len;
             if (t < -0.25 || t > 1.3) return p;
@@ -294,7 +338,7 @@ export class Avatar {
             float tall = mix(reach4.y, reach4.z, smoothstep(0.8, 1.05, t));
             float w = lashOut * smoothstep(open - 0.004, open - 0.001, h) * (1.0 - smoothstep(open + tall + 0.004, open + tall + 0.012, h))
                     * smoothstep(-0.2, -0.05, t) * (1.0 - smoothstep(1.2, 1.3, t));
-            float k = smoothstep(0.0, 0.3, uBlink) * w;
+            float k = smoothstep(0.0, 0.3, blink) * w;
             vec2 xy = p.xy + n * (open + (h - open) * 0.35 - h) * k;
             return vec3(xy, mix(p.z, skinZ - 0.002, k));
           }
@@ -321,7 +365,16 @@ export class Avatar {
               vec3 hc = textureLod(map, vMapUv, 1.0).rgb;
               hair = smoothstep(0.45, 0.6, min(hc.g, hc.b));
             #endif
-            ${EYES.map((e) => { const f = eyeFrame(e); return `p = retract(p, ${f.inner}, ${f.shape}, ${f.skin(`p.xy - ${f.at}`)}, ${f.lid}, hair);`; }).join('\n            ')}
+            ${EYES.map((e, i) => { const f = eyeFrame(e); return `p = retract(p, uBlink.${'xy'[i]}, ${f.inner}, ${f.shape}, ${f.skin(`p.xy - ${f.at}`)}, ${f.lid}, hair);`; }).join('\n            ')}
+            // Shrugging: each shoulder rises (and draws in a little), from the
+            // side of the neck out, fading into the chest below and stopping
+            // under her hair.
+            {
+              float raise = mix(uShrug.x, uShrug.y, smoothstep(-0.03, 0.03, p.x))
+                          * smoothstep(0.055, 0.12, abs(p.x)) * smoothstep(0.03, 0.17, p.y) * (1.0 - smoothstep(0.31, 0.335, p.y));
+              p.y += raise;
+              p.x -= sign(p.x) * raise * 0.2;
+            }
             p = mix(p, (uEarL * vec4(p, 1.0)).xyz, ear0(position));
             p = mix(p, (uEarR * vec4(p, 1.0)).xyz, ear1(position));
             // Mouth coordinates: s along the corner-to-corner line, v across it.
@@ -503,6 +556,24 @@ export class Avatar {
     return g.now.lerp(g.goal, 0.35);
   }
 
+  // Gestures: 'nod', 'shake', 'tilt', 'wink', 'eyeroll' and 'shrug'.
+  gesture(name) {
+    if (!GESTURES[name]) return;
+    this.gestures.push({ name, start: this.now ?? 0, side: Math.random() < 0.5 ? -1 : 1 });
+  }
+
+  // What the gestures playing now add up to.
+  gestureState(t) {
+    const s = { nod: 0, turn: 0, tilt: 0, wink: [0, 0], shrug: [0, 0], gaze: null, smile: 0 };
+    this.gestures = this.gestures.filter((g) => {
+      const x = t - g.start;
+      if (x > GESTURES[g.name]) return false;
+      GESTURE_MOVES[g.name](x, s, g.side);
+      return true;
+    });
+    return s;
+  }
+
   setLevel(v) { this.target = Math.max(0, Math.min(1, v)); }
   setMood(m) { this.mood = m; }
 
@@ -526,10 +597,12 @@ export class Avatar {
       } else if (this.mood === 'thinking') {
         turn += 0.14; tilt -= 0.05; nod -= 0.06;
       }
-      // Ease smoothly into each mood's pose.
+      // Ease smoothly into each mood's pose; gestures play on top.
+      this.now = t;
+      const gs = this.gestureState(t);
       this.pose ||= new THREE.Vector3();
       this.pose.lerp(new THREE.Vector3(nod, turn, tilt), 0.08);
-      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.pose.x, this.pose.y, this.pose.z, 'YXZ'));
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.pose.x + gs.nod, this.pose.y + gs.turn, this.pose.z + gs.tilt, 'YXZ'));
       const m = new THREE.Matrix4()
         .makeTranslation(this.pivot.x, this.pivot.y, this.pivot.z)
         .multiply(new THREE.Matrix4().makeRotationFromQuaternion(q))
@@ -548,8 +621,9 @@ export class Avatar {
         Object.assign(g, emptyShape());
         g.jaw = 0.0095 * L; g.lift = 0.0018 * L;
       }
+      if (!this.held) g.wide = Math.max(g.wide, gs.smile);
       // Muscles can't jump: follow the goal with a ~30 ms lag.
-      const dt = Math.min(0.05, t - (this.lastT ?? t));
+      const dt = Math.min(0.05, Math.max(0, t - (this.lastT ?? t)));
       this.lastT = t;
       const follow = this.held ? 1 : 1 - Math.exp(-dt / 0.03);
       for (const p in this.shape) this.shape[p] += (g[p] - this.shape[p]) * follow;
@@ -561,11 +635,14 @@ export class Avatar {
       this.inside.setJaw(sh.jaw);
 
       const blink = this.blinkAt(t);
-      this.uniforms.uBlink.value = blink;
+      const lids = [Math.max(blink, gs.wink[0]), Math.max(blink, gs.wink[1])];
+      this.uniforms.uBlink.value.set(...lids);
+      this.uniforms.uShrug.value.set(...gs.shrug);
       this.twitchEars(t, m);
       this.eyes.group.matrix.copy(m);
       this.eyes.group.matrixWorldNeedsUpdate = true;
-      this.eyes.update(blink, this.lookAt(t));
+      const gaze = this.lookAt(t);
+      this.eyes.update(lids, gs.gaze ? gaze.clone().lerp(gs.gaze, gs.gaze.w) : gaze);
 
       // Breathing: the shoulders rise and fall a touch.
       this.model.scale.y = 1 + Math.sin(t * 1.6) * 0.003;
