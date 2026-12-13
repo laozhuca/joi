@@ -137,7 +137,7 @@ function rebuild() {
 
 // --- the panel: a row per part
 const segs = document.getElementById('segs');
-const mergeFrom = document.getElementById('merge-from');
+const mergeBtn = document.getElementById('merge');
 let counts = [];
 let boxes = [];
 let rows = [];
@@ -165,8 +165,17 @@ function renderPanel() {
     rows[k] = row;
     segs.appendChild(row);
   });
-  mergeFrom.innerHTML = parts.map((p, k) => (p.gone || k === target ? '' : `<option value="${k}">${esc(p.name)}</option>`)).join('');
   rows.forEach((r, i) => r?.classList.toggle('target', i === target));
+  mergeForm.hidden = true;
+  updateMerge();
+}
+// Merging takes the ticked parts.
+const ticked = () => parts.map((p, k) => k).filter((k) => !parts[k].gone && parts[k].shown);
+function updateMerge() {
+  const n = ticked().length;
+  mergeBtn.disabled = n < 2;
+  mergeBtn.textContent = n < 2 ? 'Merge ticked parts' : `Merge ${n} ticked parts…`;
+  if (n < 2) mergeForm.hidden = true;
 }
 function pick(k) {
   target = k;
@@ -227,17 +236,42 @@ function createPart(name) {
   save();
   if (!paint.checked) setPaint(true);
 }
-function merge() {
-  const from = Number(mergeFrom.value);
-  if (!Number.isInteger(from) || from === target || parts[from]?.gone) return;
+// Merge: all ticked parts become one, which keeps the ✎ part's number and
+// colour; a box in the panel names them and asks first.
+const mergeForm = document.getElementById('merge-form');
+const mergeName = document.getElementById('merge-name');
+const listNames = (ks) => {
+  const n = ks.map((k) => `“${parts[k].name}”`);
+  return n.length < 2 ? n.join('') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`;
+};
+function askMerge() {
+  const ks = ticked();
+  if (ks.length < 2) return;
+  const tris = ks.reduce((a, k) => a + meshes[k].userData.count, 0);
+  document.getElementById('merge-text').textContent = `Merge ${listNames(ks)} into one part of ${tris.toLocaleString()} triangles?`;
+  mergeName.value = parts[ks.includes(target) ? target : ks[0]].name;
+  mergeForm.hidden = false;
+  mergeName.focus();
+  mergeName.select();
+}
+function merge(name) {
+  const ks = ticked();
+  if (ks.length < 2) return;
+  const into = ks.includes(target) ? target : ks[0];
   pushUndo(snapshot());
-  for (let f = 0; f < nTri; f++) if (labels[f] === from) labels[f] = target;
-  parts[from].gone = true;
+  const from = new Set(ks.filter((k) => k !== into));
+  for (let f = 0; f < nTri; f++) if (from.has(labels[f])) labels[f] = into;
+  for (const k of from) parts[k].gone = true;
+  if (name) parts[into].name = name;
+  parts[into].shown = true;
+  target = into;
   rebuild(); apply(); renderPanel(); save();
 }
+mergeBtn.onclick = askMerge;
+mergeForm.addEventListener('submit', (ev) => { ev.preventDefault(); merge(mergeName.value.trim()); });
+document.getElementById('merge-cancel').onclick = () => { mergeForm.hidden = true; };
 document.getElementById('new').onclick = newPart;
 document.getElementById('rename').onclick = () => rename(target);
-document.getElementById('merge').onclick = merge;
 
 rebuild();
 renderPanel();
@@ -252,6 +286,7 @@ document.getElementById('all').onclick = () => setAll(true);
 document.getElementById('none').onclick = () => setAll(false);
 
 function apply() {
+  if (mergeBtn) updateMerge();
   meshes.forEach((mesh, k) => {
     const p = parts[k];
     const on = !!p && !p.gone && p.shown;
@@ -511,7 +546,6 @@ if (!window.claude?.use) {
   }).catch(() => {});
 }
 addEventListener('keydown', (ev) => {
-  if (ev.target instanceof HTMLSelectElement) return;
   if (ev.target instanceof HTMLInputElement && !['checkbox', 'range'].includes(ev.target.type)) return;
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); undo(); }
   else if (ev.key.toLowerCase() === 'p' && !ev.ctrlKey && !ev.metaKey) setPaint(!paint.checked);
@@ -533,5 +567,5 @@ renderer.setAnimationLoop(() => {
 // For tests: the meshes and the editing helpers.
 window.playground = {
   meshes, get boxes() { return boxes; }, apply, camera, controls, renderer, scene, labels, get parts() { return parts; },
-  pick, setPaint, undo, brush, merge, mergeFrom, createPart,
+  pick, setPaint, undo, brush, merge, createPart,
 };

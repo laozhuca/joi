@@ -30,6 +30,11 @@
     .seg label { padding: 1px 0; }
     .seg .name { cursor: pointer; flex: 1; padding: 2px 0; }
     .seg.target { background: #3b3b4c; outline: 1px solid #7a7a92; }
+    .seg .name { user-select: none; }
+    button:disabled { opacity: 0.45; cursor: default; }
+    .confirm { background: #2b2b38; border: 1px solid #555566; border-radius: 8px; padding: 8px; margin: 6px 0; max-width: 260px; }
+    #merge-name { flex: 1; min-width: 0; background: #23232c; color: inherit; border: 1px solid #555566; border-radius: 6px; padding: 4px 6px; font: inherit; }
+    #merge-ok { background: #8a3b3b; } #merge-ok:hover { background: #9c4646; }
     .seg.target .name::after { content: '  ✎'; color: #c9c6d6; }
     .hint { color: #8d8a99; font-size: 12px; margin: 2px 0 6px; max-width: 240px; }
     input[type=range] { flex: 1; }
@@ -46,13 +51,17 @@
   <canvas id="view"></canvas>
   <div id="panel">
     <h1>Face segments</h1>
-    <div class="hint">Tick to show a part. Click a name to choose it (✎), double-click to rename it, click its colour to change it.</div>
+    <div class="hint">Tick to show a part. Click a name to choose it (✎), double-click to rename it, click its colour to change it. To merge parts, tick only them (All off, then tick) and click Merge.</div>
     <div id="segs"></div>
     <div class="row"><button id="all">All on</button><button id="none">All off</button></div>
     <div class="row"><button id="new">New part</button><button id="rename">Rename ✎</button></div>
     <form class="row" id="name-form" hidden><input id="name-input" maxlength="60" autocomplete="off" /><button id="name-ok" type="submit">OK</button><button id="name-cancel" type="button">Cancel</button></form>
-    <div class="row" style="align-items:center">Merge <select id="merge-from"></select> into ✎</div>
-    <div class="row"><button id="merge">Merge</button></div>
+    <div class="row"><button id="merge" disabled>Merge ticked parts</button></div>
+    <form id="merge-form" class="confirm" hidden>
+      <div id="merge-text"></div>
+      <div class="row" style="align-items:center">Name <input id="merge-name" maxlength="60" autocomplete="off" /></div>
+      <div class="row"><button type="submit" id="merge-ok">Merge</button><button type="button" id="merge-cancel">Cancel</button></div>
+    </form>
     <hr />
     <label><input type="checkbox" id="tint" checked /> Colour by segment</label>
     <label><input type="checkbox" id="wire" /> Wireframe</label>
