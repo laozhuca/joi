@@ -85,7 +85,7 @@ class Speaker {
     const k = this.kokoro;
     if (k.worker) return;
     const gpu = new URLSearchParams(location.search).has('gpu') ? '&gpu' : '';
-    k.worker = new Worker(new URL(`./voice.js?v=3${gpu}`, import.meta.url), { type: 'module' });
+    k.worker = new Worker(new URL(`./voice.js?v=4${gpu}`, import.meta.url), { type: 'module' });
     k.state = 'loading';
     k.worker.onmessage = ({ data }) => {
       if (typeof data.progress === 'number') {

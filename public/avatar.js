@@ -49,10 +49,18 @@ const vec3 = ([x, y, z]) => `vec3(${glsl(x)}, ${glsl(y)}, ${glsl(z)})`;
 // and how far the lower lid dips below it. lid is the eyelid skin's colour (sRGB).
 const EYES = [
   { inner: [-0.025, 0.5455], outer: [-0.082, 0.560], up: 0.0145, down: 0.0078,
+    // How the lid moves: how far her 3D lashes may stand out of the skin, how
+    // tall they are in the middle and at the outer corner, how high above the lid
+    // edge the moving skin reaches, and whether to leave hair-coloured points
+    // alone. This eye's outer-corner lashes are long and no hair lies over it;
+    // over the other eye the tips of her fringe hang down onto the lid, so there
+    // anything with the grey of her hair stays put and the lashes are kept short.
+    lid: [0.025, 0.017, 0.027, 0.022], hairTest: 0,
     // The skin's depth around the eye: a smooth surface fitted under the 3D
     // eyelashes, so the lashes sticking out of it are left as they are.
     surface: { at: [-0.054, 0.561], k: [0.12932, 0.23653, 0.24674, -11.33248, 7.50302, 3.9386] } },
   { inner: [0.044, 0.5413], outer: [0.095, 0.546], up: 0.0150, down: 0.0058,
+    lid: [0.0095, 0.016, 0.016, 0.022], hairTest: 1,
     surface: { at: [0.0675, 0.561], k: [0.12238, -0.32865, 0.54789, -7.1197, 0.91713, -1.24485] } },
 ];
 const LID = [206, 162, 158];
@@ -68,6 +76,7 @@ function eyeFrame(e) {
   return {
     inner: vec2(e.inner),
     shape: `${vec2(dir)}, ${vec2(n)}, ${glsl(len)}, ${glsl(e.up)}, ${glsl(e.down)}`,
+    lid: `vec4(${e.lid.map(glsl).join(', ')}), ${glsl(e.hairTest)}`,
     skin: (q) => `(${a} + ${bx} * (${q}).x + ${by} * (${q}).y + ${xx} * (${q}).x * (${q}).x + ${yy} * (${q}).y * (${q}).y + ${xy} * (${q}).x * (${q}).y)`,
     at: vec2(e.surface.at),
   };
@@ -232,8 +241,12 @@ export class Avatar {
           // the crease slides down over the eyeball (which sits deeper), carrying
           // the painted and the 3D eyelashes, and the skin above stretches to
           // follow. The 3D lashes also roll forward, then down, as a real lid
-          // rolls over the eye. skinZ: the depth of the skin under p; hair: 1 for hair.
-          vec3 lashes(vec3 p, vec2 inner, vec2 dir, vec2 n, float len, float up, float down, float skinZ, float hair) {
+          // rolls over the eye. skinZ: the depth of the skin under p; reach4: how far
+          // lashes may stand out of the skin, their height in the middle and at the
+          // outer corner, and how high above the lid edge the moving skin reaches;
+          // hairTest: 1 to leave hair-coloured points alone; hair: 1 where the
+          // texture has the grey of her hair.
+          vec3 lashes(vec3 p, vec2 inner, vec2 dir, vec2 n, float len, float up, float down, float skinZ, vec4 reach4, float hairTest, float hair) {
             if (uBlink < 0.001) return p;
             vec2 q = p.xy - inner;
             float t = dot(q, dir) / len;
@@ -243,9 +256,13 @@ export class Avatar {
             float open = up * bump;
             float rise = p.z - skinZ;           // how far the point stands out of the skin
             // Only this face's skin and lashes move, not hair lying over it or the back of the head.
-            float mine = smoothstep(-0.009, -0.004, rise) * (1.0 - smoothstep(0.0095, 0.012, rise));
-            mine *= 1.0 - hair;
-            if (mine <= 0.0) return p;
+            float notHair = 1.0 - hair * hairTest;
+            float mine = smoothstep(-0.009, -0.004, rise) * (1.0 - smoothstep(0.0095, 0.012, rise)) * notHair;
+            // Lashes stand out of the skin, up to reach4.x (the long ones at the
+            // outer corner further than any skin).
+            float lashOut = smoothstep(0.0015, 0.003, rise) * smoothstep(-0.009, -0.004, rise)
+                          * (1.0 - smoothstep(reach4.x, reach4.x + 0.003, rise)) * notHair;
+            if (mine <= 0.0 && lashOut <= 0.0) return p;
             // The lid's travel fades out a little beyond the corners, so the long
             // lashes at the outer corner come along too.
             float reach = pow(sin(3.14159 * clamp((t + 0.2) / 1.45, 0.0, 1.0)), 0.6);
@@ -254,17 +271,24 @@ export class Avatar {
             float travel = (up + down * 0.95) * bump * uBlink * smoothstep(-0.02, 0.16, t) * (1.0 - smoothstep(0.86, 1.04, t));
             // Its lashes go a little beyond the outer corner, where they are longest.
             float lashTravel = (up + down * 0.95) * mix(bump, reach, step(0.5, t)) * uBlink;
-            float lid = smoothstep(open - 0.0012, open, h) * (1.0 - smoothstep(open + 0.006, open + 0.022, h));
+            float lid = smoothstep(open - 0.0012, open, h) * (1.0 - smoothstep(open + 0.006, open + reach4.w, h));   // the painted lash line moves whole
             lid *= mine;
             vec2 xy = p.xy - n * travel * lid;
             // The 3D lashes stand out of the lid near its edge.
-            float lash = smoothstep(0.0015, 0.003, rise) * (1.0 - smoothstep(open + 0.012, open + 0.016, h)) * smoothstep(open - 0.0012, open, h) * mine * smoothstep(-0.02, 0.12, t);
+            // Lashes are longest at the outer corner, where the brow is also further away.
+            float tall = mix(reach4.y, reach4.z, smoothstep(0.8, 1.05, t));
+            float lash = lashOut
+                       * (1.0 - smoothstep(open + tall - 0.004, open + tall, h)) * smoothstep(open - 0.0012, open, h)
+                       * smoothstep(-0.02, 0.12, t) * (1.0 - smoothstep(1.12, 1.19, t));
             float th = uBlink * 1.6;
-            float dh = h - open, dz = rise;
+            // Roll around the lash's root (on the skin; the skin depth is only
+            // known roughly far from the eye, so the root is never put further in than 8 mm).
+            float dh = h - open, dz = clamp(rise, 0.0, 0.008);
+            float rootZ = p.z - dz;
             float nh = dh * cos(th) - dz * sin(th);
             float nz = dh * sin(th) + dz * cos(th);
             vec2 lxy = p.xy + n * (open - lashTravel + nh - h);
-            return vec3(mix(xy, lxy, lash), mix(p.z, skinZ + nz, lash));
+            return vec3(mix(xy, lxy, lash), mix(p.z, rootZ + nz, lash));
           }
           // How much a point belongs to an ear: along the ear from its base to
           // its tip, and close to that line.
@@ -285,11 +309,11 @@ export class Avatar {
             vRest = p;
             float hair = 0.0;
             #ifdef USE_MAP
-              // Her white hair is told apart from the pink lid skin by its colour.
+              // Her hair is a light grey in the texture.
               vec3 hc = textureLod(map, vMapUv, 1.0).rgb;
               hair = smoothstep(0.45, 0.6, min(hc.g, hc.b));
             #endif
-            ${EYES.map((e) => { const f = eyeFrame(e); return `p = lashes(p, ${f.inner}, ${f.shape}, ${f.skin(`p.xy - ${f.at}`)}, hair);`; }).join('\n            ')}
+            ${EYES.map((e) => { const f = eyeFrame(e); return `p = lashes(p, ${f.inner}, ${f.shape}, ${f.skin(`p.xy - ${f.at}`)}, ${f.lid}, hair);`; }).join('\n            ')}
             p = mix(p, (uEarL * vec4(p, 1.0)).xyz, ear0(position));
             p = mix(p, (uEarR * vec4(p, 1.0)).xyz, ear1(position));
             // Mouth coordinates: s along the corner-to-corner line, v across it.
