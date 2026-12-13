@@ -369,6 +369,10 @@ function placePaintPanel() {
   if (!paintPanel.hidden) rows[target].after(paintPanel);
 }
 function setPaint(on) {
+  // The part being painted into must be on screen, or the strokes would
+  // vanish into a hidden part (P can turn painting on for a hidden one).
+  if (on && (!parts[target] || parts[target].gone)) target = parts.findIndex((q) => !q.gone);
+  if (on && !parts[target].shown) { parts[target].shown = true; apply(); renderPanel(); }
   paint.checked = on;
   placePaintPanel();
   controls.mouseButtons.LEFT = on ? null : THREE.MOUSE.ROTATE;
