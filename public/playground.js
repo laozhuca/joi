@@ -229,12 +229,14 @@ function storeUndo() {
   undoBtn.textContent = last ? `Undo ${last.label}` : 'Undo';
   undoBtn.title = last ? `Undo ${last.label} (Ctrl+Z)` : 'Nothing to undo';
 }
+function okStep(e) {
+  return !!e && typeof e.label === 'string' && Number.isInteger(e.target)
+    && (!e.changes || (Array.isArray(e.changes) && e.changes.every((v) => Number.isInteger(v) && v >= 0 && v < nTri)))
+    && (!e.parts || (Array.isArray(e.parts) && e.parts.every((p) => p && typeof p.name === 'string' && typeof p.color === 'string')));
+}
 try {
   const kept = JSON.parse(localStorage.getItem(UNDO_STORE) || '[]');
-  const ok = (e) => e && typeof e.label === 'string' && Number.isInteger(e.target)
-    && (!e.changes || (Array.isArray(e.changes) && e.changes.every((v) => Number.isInteger(v) && v >= 0 && v < nTri)))
-    && (!e.parts || Array.isArray(e.parts));
-  if (Array.isArray(kept) && kept.every(ok)) undoStack.push(...kept);
+  if (Array.isArray(kept) && kept.every(okStep)) undoStack.push(...kept);
 } catch { /* no steps kept */ }
 storeUndo();
 
@@ -548,6 +550,11 @@ document.getElementById('download').onclick = async () => {
 const saveBtn = document.getElementById('save');
 const saveNote = document.getElementById('save-note');
 const DOC = 'segmentation/current';
+// The edits as they are in the page (merged parts kept as gone, so the
+// undo steps still fit) and the undo steps, so undo works in a later visit
+// or another browser after Save.
+const HISTORY = 'segmentation/history';
+const enc = new TextEncoder(), dec = new TextDecoder();
 let db = null;
 async function gz(bytes, mode) {
   const s = new Blob([bytes]).stream().pipeThrough(mode === 'in' ? new DecompressionStream('gzip') : new CompressionStream('gzip'));
@@ -566,21 +573,38 @@ saveBtn.onclick = async () => {
     await db.doc(DOC).set({
       triangles: nTri, parts: json.segments, labels: toB64(await gz(bin)), encoding: 'gzip+base64, one byte per triangle', savedAt,
     });
+    let steps = undoStack.slice(), undoText;
+    for (;;) { // keep the saved history under about 700 KB
+      undoText = toB64(await gz(enc.encode(JSON.stringify(steps))));
+      if (undoText.length < 700_000 || !steps.length) break;
+      steps = steps.slice(Math.ceil(steps.length / 4));
+    }
+    let kept = steps.length;
+    try {
+      await db.doc(HISTORY).set({
+        savedAt, triangles: nTri, target,
+        parts: parts.map(({ name, color, gone }) => ({ name, color, gone: !!gone })),
+        labels: toB64(await gz(labels)), undo: undoText,
+      });
+    } catch { kept = -1; }
     try { localStorage.setItem(`${STORE}-saved`, String(savedAt)); } catch { /* fine */ }
-    saveNote.textContent = `Saved ${clock(savedAt)}. Claude can read it now.`;
+    saveNote.textContent = `Saved ${clock(savedAt)}. Claude can read it now.`
+      + (kept < 0 ? ' The undo steps could not be saved.'
+        : kept < undoStack.length ? ` The last ${kept} undo steps were saved with it.` : kept ? ' The undo steps were saved with it.' : '');
   } catch (e) {
     saveNote.textContent = `Not saved: ${e?.message ?? e}`;
   }
   saveBtn.disabled = false;
 };
 // Take a saved segmentation as the current one.
-function load(list, lab) {
-  parts = list.map((p) => ({ name: String(p.name), color: String(p.color), shown: true, gone: false }));
+function load(list, lab, steps = [], tgt = 0) {
+  parts = list.map((p) => ({ name: String(p.name), color: String(p.color), shown: true, gone: !!p.gone }));
   labels.set(lab);
   parts.forEach((p, k) => { if (meshes[k]) meshes[k].userData.tinted.color.set(p.color); });
   undoStack.length = 0;
+  undoStack.push(...steps);
   storeUndo();
-  target = 0;
+  target = parts[tgt] && !parts[tgt].gone ? tgt : parts.findIndex((p) => !p.gone);
   rebuild(); apply(); renderPanel(); save();
 }
 if (!window.claude?.use) {
@@ -601,6 +625,22 @@ if (!window.claude?.use) {
         saveNote.textContent = `Last saved ${clock(v.savedAt)}. This browser has newer edits: Save to keep them.`;
         return;
       }
+      try { // the saved history, if it goes with this save
+        const h = (await db.doc(HISTORY).get());
+        const hv = h.exists ? h.data() : null;
+        if (hv && hv.savedAt === v.savedAt && Array.isArray(hv.parts)) {
+          const hl = await gz(fromB64(hv.labels), 'in');
+          const steps = JSON.parse(dec.decode(await gz(fromB64(hv.undo), 'in')));
+          if (hl.length === nTri && hl.every((x) => x < hv.parts.length && !hv.parts[x].gone) && Array.isArray(steps)
+            && steps.every(okStep)) {
+            load(hv.parts, hl, steps, hv.target);
+            try { localStorage.setItem(`${STORE}-saved`, String(v.savedAt)); } catch { /* fine */ }
+            saveNote.textContent = `Showing what was saved ${clock(v.savedAt)}`
+              + (steps.length ? `, with ${steps.length} undo step${steps.length > 1 ? 's' : ''}.` : '.');
+            return;
+          }
+        }
+      } catch { /* use the plain save */ }
       const lab = await gz(fromB64(v.labels), 'in');
       if (lab.length === nTri && Array.isArray(v.parts) && lab.every((x) => x < v.parts.length)) {
         load(v.parts, lab);
