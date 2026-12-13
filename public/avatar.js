@@ -149,6 +149,9 @@ export class Avatar {
     this.renderer.setAnimationLoop(() => this.tick());
   }
 
+  // How much of the bottom of the screen the chat panel covers, 0..1.
+  setCover(f) { this.cover = f; if (this.frame) this.frame(); }
+
   resize() {
     const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
     this.renderer.setSize(w, h, false);
@@ -214,12 +217,27 @@ export class Avatar {
     this.uniforms.uEyeMask1.value = this.eyes.masks[1];
 
     this.frame = () => {
-      const look = new THREE.Vector3(0, HEIGHT * 0.62, 0);
-      const dist = this.camera.aspect < 0.8 ? 2.1 : 1.5;
-      // Shift Joi left on wide screens so the chat panel doesn't cover her.
-      const shift = this.camera.aspect > 1.2 ? 0.2 : 0;
-      this.camera.position.set(shift, look.y + 0.02, dist);
-      this.controls.target.set(shift, look.y, 0);
+      const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
+      const cam = this.camera;
+      if (cam.aspect < 0.8) {
+        // Phones held upright: the chat panel covers the bottom of the screen,
+        // so frame her head (ears and hair included) in the part above it.
+        const open = 1 - (this.cover || 0);
+        const tan = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+        const dist = Math.max(0.5 / (2 * tan * cam.aspect), 0.42 / (2 * tan * open));
+        const y = 0.6;
+        cam.position.set(0, y + 0.02, dist);
+        this.controls.target.set(0, y, 0);
+        // Move the picture up so her head sits in the middle of the open part.
+        cam.setViewOffset(w, h, 0, Math.round((h * (1 - open)) / 2), w, h);
+      } else {
+        cam.clearViewOffset();
+        const look = new THREE.Vector3(0, HEIGHT * 0.62, 0);
+        // Shift Joi left on wide screens so the chat panel doesn't cover her.
+        const shift = cam.aspect > 1.2 ? 0.2 : 0;
+        cam.position.set(shift, look.y + 0.02, 1.5);
+        this.controls.target.set(shift, look.y, 0);
+      }
       this.controls.update();
     };
     this.frame();

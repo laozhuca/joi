@@ -1,4 +1,4 @@
-import { Avatar } from './avatar.js?v=5';
+import { Avatar } from './avatar.js?v=6';
 import { keyframes } from './lipsync.js';
 
 const $ = (id) => document.getElementById(id);
@@ -9,6 +9,15 @@ let state = 'idle';
 
 const avatar = new Avatar($('avatar'));
 window.joi = { avatar };
+// On phones the chat panel sits over the bottom of the screen: tell the avatar
+// how much, so it frames her above it.
+function fitAvatar() {
+  const top = $('panel').getBoundingClientRect().top;
+  avatar.setCover(matchMedia('(max-width: 760px) and (orientation: portrait)').matches ? Math.max(0, 1 - top / innerHeight) : 0);
+}
+addEventListener('resize', fitAvatar);
+new ResizeObserver(fitAvatar).observe($('panel'));
+fitAvatar();
 // ---------------------------------------------------------------- loading bar
 // The avatar (~12 MB) and Joi's voice model (~90 MB) both download before she
 // can talk; the bar weighs each by its size.
@@ -58,6 +67,32 @@ function addMsg(role, text = '') {
 // speaks English only, or it failed to load), Joi answers in text alone.
 const VOICE = 'af_heart'; // Kokoro's "Heart": warm, American
 const latin = (text) => !/[^\u0000-ɏ -⁯€]/.test(text);
+
+// iPhones only let a page play sound once the visitor has touched it, and only
+// if the audio is started (or at least unlocked) inside that touch. So the
+// audio context is created and woken by the first tap or key press, with a
+// moment of silence played to unlock it. Asking for 'playback' while she
+// speaks also lets her be heard when the phone's ring/silent switch is on
+// silent; it goes back to 'auto' while the microphone listens.
+let audioCtx = null;
+function audioContext() {
+  audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+function audioSession(type) {
+  try { if (navigator.audioSession) navigator.audioSession.type = type; } catch {}
+}
+function unlockAudio() {
+  const ctx = audioContext();
+  if (ctx.state !== 'running') ctx.resume().catch(() => {});
+  const src = ctx.createBufferSource();
+  src.buffer = ctx.createBuffer(1, 1, 22050);
+  src.connect(ctx.destination);
+  src.start(0);
+}
+for (const type of ['pointerdown', 'touchend', 'keydown', 'click']) {
+  addEventListener(type, unlockAudio, { capture: true, passive: true });
+}
 
 class Speaker {
   constructor() {
@@ -126,7 +161,7 @@ class Speaker {
       k.pending.set(id, { resolve, reject });
       k.worker.postMessage({ id, text, voice });
     });
-    this.ctx ||= new AudioContext();
+    this.ctx ||= audioContext();
     const buf = this.ctx.createBuffer(1, audio.length, rate);
     buf.copyToChannel(audio, 0);
     // The timing of each sound, for the lips.
@@ -137,7 +172,7 @@ class Speaker {
   async elevenLabsAudio(text) {
     const r = await fetch('api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
     if (!r.ok) throw new Error(`tts ${r.status}`);
-    this.ctx ||= new AudioContext();
+    this.ctx ||= audioContext();
     return this.ctx.decodeAudioData(await r.arrayBuffer());
   }
 
@@ -179,8 +214,13 @@ class Speaker {
 
   // Real audio: drive the mouth from the measured loudness.
   async playBuffer(audio) {
-    this.ctx ||= new AudioContext();
-    if (this.ctx.state === 'suspended') await this.ctx.resume();
+    this.ctx ||= audioContext();
+    audioSession('playback');
+    // iOS can also suspend or interrupt it (after the microphone was used, a
+    // call, the app going to the background): wake it, but don't wait forever.
+    if (this.ctx.state !== 'running') {
+      await Promise.race([this.ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, 800))]);
+    }
     const src = this.ctx.createBufferSource();
     const an = this.ctx.createAnalyser();
     an.fftSize = 512;
@@ -245,6 +285,7 @@ if (SR) {
 function listen() {
   if (!rec) return;
   speaker.stop();
+  audioSession('auto');
   try { rec.start(); } catch { /* already started */ }
 }
 
