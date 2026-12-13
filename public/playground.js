@@ -479,7 +479,9 @@ function undo() {
   storeUndo();
   rebuild(); apply(); renderPanel(); save(); showStatus();
 }
+let dirty = false; // edited since the last Save for Claude
 function save() {
+  dirty = true;
   const sameParts = parts.length === originalParts.length
     && parts.every((p, k) => !p.gone && p.name === originalParts[k].name && p.color === originalParts[k].color);
   const sameLabels = labels.every((v, i) => v === original[i]);
@@ -563,10 +565,17 @@ async function gz(bytes, mode) {
 const toB64 = (u8) => { let t = ''; for (let i = 0; i < u8.length; i += 0x8000) t += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(t); };
 const fromB64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
 const clock = (t) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-saveBtn.onclick = async () => {
-  if (!db) return;
+let saving = false;
+saveBtn.onclick = () => saveForClaude(false);
+// Autosave: every 2 minutes, if anything changed (and not mid-stroke).
+setInterval(() => { if (db && dirty && !saving && !stroke) saveForClaude(true); }, 120_000);
+async function saveForClaude(auto) {
+  if (!db || saving) return;
+  saving = true;
   saveBtn.disabled = true;
-  saveNote.textContent = 'Saving…';
+  saveNote.textContent = auto ? 'Autosaving…' : 'Saving…';
+  const wasDirty = dirty;
+  dirty = false;
   try {
     const { bin, json } = exportFiles();
     const savedAt = Date.now();
@@ -588,14 +597,16 @@ saveBtn.onclick = async () => {
       });
     } catch { kept = -1; }
     try { localStorage.setItem(`${STORE}-saved`, String(savedAt)); } catch { /* fine */ }
-    saveNote.textContent = `Saved ${clock(savedAt)}. Claude can read it now.`
+    saveNote.textContent = `${auto ? 'Autosaved' : 'Saved'} ${clock(savedAt)}. Claude can read it now.`
       + (kept < 0 ? ' The undo steps could not be saved.'
         : kept < undoStack.length ? ` The last ${kept} undo steps were saved with it.` : kept ? ' The undo steps were saved with it.' : '');
   } catch (e) {
+    dirty = dirty || wasDirty;
     saveNote.textContent = `Not saved: ${e?.message ?? e}`;
   }
+  saving = false;
   saveBtn.disabled = false;
-};
+}
 // Take a saved segmentation as the current one.
 function load(list, lab, steps = [], tgt = 0) {
   parts = list.map((p) => ({ name: String(p.name), color: String(p.color), shown: true, gone: !!p.gone }));
@@ -617,12 +628,17 @@ if (!window.claude?.use) {
     saveBtn.hidden = false;
     try {
       const snap = await db.doc(DOC).get();
-      if (!snap.exists) { saveNote.textContent = 'Nothing saved for Claude yet.'; return; }
+      if (!snap.exists) {
+        try { dirty = !!localStorage.getItem(STORE) || undoStack.length > 0; } catch { /* fine */ }
+        saveNote.textContent = dirty ? 'Not saved for Claude yet: autosave runs every 2 minutes.' : 'Nothing saved for Claude yet.';
+        return;
+      }
       const v = snap.data();
       let unsaved = false;
       try { unsaved = !!localStorage.getItem(STORE) && Number(localStorage.getItem(`${STORE}-saved`) || 0) !== v.savedAt; } catch { /* fine */ }
       if (unsaved) {
-        saveNote.textContent = `Last saved ${clock(v.savedAt)}. This browser has newer edits: Save to keep them.`;
+        dirty = true;
+        saveNote.textContent = `Last saved ${clock(v.savedAt)}. This browser has newer edits, saved within 2 minutes.`;
         return;
       }
       try { // the saved history, if it goes with this save
@@ -634,6 +650,7 @@ if (!window.claude?.use) {
           if (hl.length === nTri && hl.every((x) => x < hv.parts.length && !hv.parts[x].gone) && Array.isArray(steps)
             && steps.every(okStep)) {
             load(hv.parts, hl, steps, hv.target);
+            dirty = false;
             try { localStorage.setItem(`${STORE}-saved`, String(v.savedAt)); } catch { /* fine */ }
             saveNote.textContent = `Showing what was saved ${clock(v.savedAt)}`
               + (steps.length ? `, with ${steps.length} undo step${steps.length > 1 ? 's' : ''}.` : '.');
@@ -644,6 +661,7 @@ if (!window.claude?.use) {
       const lab = await gz(fromB64(v.labels), 'in');
       if (lab.length === nTri && Array.isArray(v.parts) && lab.every((x) => x < v.parts.length)) {
         load(v.parts, lab);
+        dirty = false;
         try { localStorage.setItem(`${STORE}-saved`, String(v.savedAt)); } catch { /* fine */ }
         saveNote.textContent = `Showing what was saved ${clock(v.savedAt)}.`;
       }
