@@ -1,4 +1,5 @@
 import { Avatar } from './avatar.js';
+import { keyframes } from './lipsync.js';
 
 const $ = (id) => document.getElementById(id);
 const log = $('log'), statusEl = $('status'), micBtn = $('mic'), interimEl = $('interim');
@@ -84,7 +85,7 @@ class Speaker {
     const k = this.kokoro;
     if (k.worker) return;
     const gpu = new URLSearchParams(location.search).has('gpu') ? '&gpu' : '';
-    k.worker = new Worker(new URL(`./voice.js?v=1${gpu}`, import.meta.url), { type: 'module' });
+    k.worker = new Worker(new URL(`./voice.js?v=2${gpu}`, import.meta.url), { type: 'module' });
     k.state = 'loading';
     k.worker.onmessage = ({ data }) => {
       if (typeof data.progress === 'number') {
@@ -121,13 +122,15 @@ class Speaker {
   async kokoroAudio(text, voice) {
     const k = this.kokoro;
     const id = ++k.next;
-    const { audio, rate } = await new Promise((resolve, reject) => {
+    const { audio, rate, phones } = await new Promise((resolve, reject) => {
       k.pending.set(id, { resolve, reject });
       k.worker.postMessage({ id, text, voice });
     });
     this.ctx ||= new AudioContext();
     const buf = this.ctx.createBuffer(1, audio.length, rate);
     buf.copyToChannel(audio, 0);
+    // The timing of each sound, for the lips.
+    if (phones?.length) buf.lipKeys = keyframes(phones);
     return buf;
   }
 
@@ -194,8 +197,14 @@ class Speaker {
       raf = requestAnimationFrame(meter);
     };
     meter();
-    await new Promise((res) => { src.onended = res; src.start(); });
+    const t0 = this.ctx.currentTime;
+    // Lips follow the sounds as heard: the context's clock minus the time audio
+    // takes to reach the speakers, a little early so the shapes (which ease in
+    // over ~30 ms) land with the sound.
+    if (audio.lipKeys) avatar.speak(audio.lipKeys, () => this.ctx.currentTime - (this.ctx.outputLatency || 0) - t0 + 0.035);
+    await new Promise((res) => { src.onended = res; src.start(t0); });
     cancelAnimationFrame(raf);
+    avatar.speak(null);
     avatar.setLevel(0);
   }
 }

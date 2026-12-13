@@ -7,7 +7,8 @@ Talk to Joi with your voice, hear her answer, and watch her talk back.
 - **Voice in** — browser speech recognition (Web Speech API). Tap the mic or press <kbd>Space</kbd>. Hands-free mode starts listening again after Joi finishes.
 - **Brain** — DeepSeek V4 Flash through OpenRouter, called by Joi's own reply server (`server/joi.py`), which holds the key, so visitors need none. When that server can't be reached, a small model (SmolLM2) runs in the visitor's browser instead. This is the same setup as [Navigator](https://github.com/laozhuca/navigator).
 - **Voice out** — [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M)'s "Heart" voice (warm, American), a natural-sounding open voice model that runs in the visitor's browser (`public/voice.js`). A loading bar covers the page while the avatar and the voice model download (about 110 MB the first time, then cached). There is no robotic fallback: replies that aren't in English, or any reply if the voice fails to load, are shown as text only. On the local server, ElevenLabs takes over when `ELEVENLABS_API_KEY` is set. Add `?gpu` to the page address to run Kokoro on the graphics card (WebGPU): much faster, but a ~330 MB first download.
-- **Avatar** — a head-and-shoulders 3D bust made with **Meshy AI** image-to-3D from a concept image, rendered with three.js. The bust has no skeleton, so a vertex shader turns, nods and tilts her head around a pivot in the neck, and drops her chin while a mouth opening appears between her lips, following the loudness of her voice.
+- **Avatar** — a head-and-shoulders 3D bust made with **Meshy AI** image-to-3D from a concept image, rendered with three.js. The bust has no skeleton, so a vertex shader turns, nods and tilts her head around a pivot in the neck, her ears twitch now and then (and perk up while she listens), and she blinks: eyelids are drawn over her painted eyes.
+- **Lip sync** — Kokoro's own timing of every sound it speaks drives her mouth. The 8-bit Kokoro model is served from this site (`public/models/kokoro`) with one change: its internal per-sound durations are exposed as an extra output, so each IPA sound's start and end are exact (25 ms steps). `public/lipsync.js` maps the sounds to mouth shapes (open, wide, round, pressed for m/b/p, lip-under-teeth for f/v...) and blends between them. The shader parts her lips along her measured lip line, which is curved and tilted with her face, and moves the jaw; through the opening you see teeth, tongue and the back of the mouth (`public/mouth.js`). Without timing (ElevenLabs, or the GPU model) the mouth follows loudness.
 
 ![Joi](public/models/joi-bust.png)
 
@@ -62,7 +63,7 @@ To make her again, or from a new image (about 30 Meshy credits):
 MESHY_API_KEY=... npm run avatar -- path/to/image.png
 ```
 
-A new model needs its face landmarks measured again: the eyes, lips, chin and neck heights in `MARKS` at the top of `public/avatar.js`.
+A new model needs its face landmarks measured again: `MARKS`, `MOUTH`, `EYES` and `EARS` at the top of `public/avatar.js`.
 
 ## Project layout
 
@@ -72,7 +73,10 @@ server/joi.py             reply server (DeepSeek V4 Flash via OpenRouter), deplo
 public/index.html         UI shell
 public/app.js             speech recognition, reply server / browser model, sentence-by-sentence TTS
 public/model.js           in-browser fallback model (SmolLM2)
-public/voice.js           in-browser Kokoro voice (worker)
+public/voice.js           in-browser Kokoro voice (worker), with sound timings
+public/lipsync.js         IPA sounds -> mouth shapes over time
+public/mouth.js           teeth, tongue and the inside of the mouth
+public/models/kokoro/     Kokoro-82M (8-bit) with a durations output
 public/avatar.js          three.js scene, Meshy avatar, talking animation
 scripts/generate-avatar.mjs  Meshy pipeline
 scripts/build-pages.mjs   static build for GitHub Pages
