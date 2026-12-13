@@ -1,4 +1,4 @@
-import { Avatar } from './avatar.js?v=10';
+import { Avatar } from './avatar.js?v=11';
 import { keyframes } from './lipsync.js';
 
 const $ = (id) => document.getElementById(id);
@@ -139,7 +139,7 @@ class Speaker {
     const k = this.kokoro;
     if (k.worker) return;
     const gpu = new URLSearchParams(location.search).has('gpu') ? '&gpu' : '';
-    k.worker = new Worker(new URL(`./voice.js?v=10${gpu}`, import.meta.url), { type: 'module' });
+    k.worker = new Worker(new URL(`./voice.js?v=11${gpu}`, import.meta.url), { type: 'module' });
     k.state = 'loading';
     k.worker.onmessage = ({ data }) => {
       if (typeof data.progress === 'number') {

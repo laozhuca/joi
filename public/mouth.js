@@ -1,5 +1,5 @@
 // The inside of Joi's mouth, seen when her lips part: a row of upper teeth fixed
-// to the head, a row of lower teeth and the tongue that ride on the jaw, and a
+// to the head, the tongue that rides on the jaw, and a
 // dark back. All of it sits just behind the lips, following her own lip line,
 // which is curved and tilted with her face. The skin of the bust hides it until
 // the lips open (avatar.js cuts the opening).
@@ -8,7 +8,6 @@ import * as THREE from 'three';
 // Tooth widths from the middle outwards (central incisor, lateral incisor,
 // canine, two premolars), in relative units, and how long each one shows.
 const UPPER = [[13.5, 1.0], [10, 0.88], [9, 0.9], [8, 0.78]];
-const LOWER = [[8.5, 0.8], [9, 0.84], [9.5, 0.9], [9, 0.8]];
 
 // Paint a row of teeth on a canvas: gum along the root side, each tooth a soft
 // rounded shape with enamel shading, thin shadows in between, and the sides of
@@ -208,13 +207,7 @@ export function buildMouth(m, teeth) {
     strip((s, f) => at(s, 0.009 - f * 0.0145, arch(s)), 0.95),
     toothMat(paintRow(UPPER, false)),
   );
-  // Lower teeth: just behind the upper ones (a natural overbite), from 3 mm below
-  // the lip line down into the gum.
-  const lower = teeth ? dentureRow(teeth, false, (x, y, z) => tilt(x, y, z, -0.0035, front - 0.0085), turn) : new THREE.Mesh(
-    strip((s, f) => at(s * 0.92, -0.0032 - f * 0.011, arch(s * 0.92, 0.0018)), 0.92),
-    toothMat(paintRow(LOWER, true)),
-  );
-  // The tongue, resting low behind the lower teeth.
+  // The tongue, resting low in the mouth (she shows no lower teeth).
   const tongue = new THREE.Mesh(
     new THREE.SphereGeometry(1, 32, 16),
     new THREE.MeshStandardMaterial({ color: 0xa8485a, roughness: 0.45 }),
@@ -228,8 +221,8 @@ export function buildMouth(m, teeth) {
     new THREE.MeshBasicMaterial({ color: 0x1c0609 }),
   );
   group.add(upper, back);
-  jaw.add(lower, tongue);
-  for (const o of [upper, lower, tongue, back]) o.frustumCulled = false;
+  jaw.add(tongue);
+  for (const o of [upper, tongue, back]) o.frustumCulled = false;
 
   // Move the jaw parts: down by `drop` metres across the mouth and a little back.
   const down = new THREE.Vector3(-dv.x, -dv.y, 0);

@@ -15,8 +15,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SHAPES, shapeAt, emptyShape } from './lipsync.js';
-import { buildMouth } from './mouth.js';
-import { buildEyes, EYEBALLS } from './eyes.js';
+import { buildMouth } from './mouth.js?v=11';
+import { buildEyes, EYEBALLS } from './eyes.js?v=11';
 
 const HEIGHT = 0.8;          // bust height after scaling, in metres
 const MARKS = {              // fractions of the height, measured from the top
@@ -237,7 +237,7 @@ export class Avatar {
   }
 
   // onProgress(0..1) reports the download.
-  async load(url = 'models/joi-bust.glb?v=10', onProgress = () => {}) {
+  async load(url = 'models/joi-bust.glb?v=11', onProgress = () => {}) {
     // The separate face parts (eyeball, lashes, teeth): Meshy models, loaded alongside.
     const partsDir = url.replace(/joi-bust\.glb.*$/, 'parts/');
     const partsP = Promise.all(['eyeball', 'lashes', 'teeth'].map((n) => new GLTFLoader().loadAsync(`${partsDir}${n}.glb?v=1`).then((g) => {
@@ -362,7 +362,7 @@ export class Avatar {
           #endif
           ${common}
           float headWeight(vec3 p) { return smoothstep(uNeck.x, uNeck.y, p.y); }
-          // The bust's own 3D eyelashes are folded back into the skin at the edge of
+          // The bust's own upper 3D eyelashes are folded back into the skin at the edge of
           // the lid, where they read as eyeliner: her lashes are a separate model
           // that moves with the eyelid (eyes.js).
           // skinZ: the depth of the skin under p; reach4: how far lashes may stand
@@ -385,8 +385,8 @@ export class Avatar {
                     * smoothstep(-0.2, -0.05, t) * (1.0 - smoothstep(1.2, 1.3, t));
             if (blink < 0.001) return p;
             float k = smoothstep(0.0, 0.3, blink) * w;
-            vec2 xy = p.xy + n * (open + (h - open) * 0.35 - h) * k;
-            return vec3(xy, mix(p.z, skinZ - 0.002, k));
+            vec2 xy = p.xy + n * (open + (h - open) * 0.08 - h) * k;
+            return vec3(xy, mix(p.z, skinZ - 0.004, k));
           }
           // How much a point belongs to an ear: along the ear from its base to
           // its tip, and close to that line.
