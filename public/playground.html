@@ -24,7 +24,7 @@
     button { flex: 1; background: #34343f; color: inherit; border: 0; border-radius: 6px; padding: 5px 8px; cursor: pointer; }
     button:hover { background: #44444f; }
     hr { border: 0; border-top: 1px solid #3a3a46; margin: 8px 0; }
-    #status { position: fixed; bottom: 12px; left: 12px; color: #8d8a99; }
+    #status { position: fixed; bottom: 12px; right: 12px; left: 300px; text-align: right; color: #8d8a99; }
     .seg { display: flex; align-items: center; gap: 8px; padding: 2px 4px; margin: 0 -4px; border-radius: 6px; }
     .seg label { padding: 1px 0; }
     .seg .name { cursor: pointer; flex: 1; padding: 2px 0; }
@@ -32,6 +32,9 @@
     .seg.target .name::after { content: '  ✎'; color: #c9c6d6; }
     .hint { color: #8d8a99; font-size: 12px; margin: 2px 0 6px; max-width: 240px; }
     input[type=range] { flex: 1; }
+    select { flex: 1; min-width: 0; background: #34343f; color: inherit; border: 0; border-radius: 6px; padding: 4px; }
+    .sw { cursor: pointer; position: relative; }
+    .sw input[type=color] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; padding: 0; border: 0; cursor: pointer; }
     #paint-box.on { color: #ffd166; }
   </style>
 </head>
@@ -39,9 +42,12 @@
   <canvas id="view"></canvas>
   <div id="panel">
     <h1>Face segments</h1>
-    <div class="hint">Tick to show a part. Click a name to paint into it.</div>
+    <div class="hint">Tick to show a part. Click a name to choose it (✎), double-click to rename it, click its colour to change it.</div>
     <div id="segs"></div>
     <div class="row"><button id="all">All on</button><button id="none">All off</button></div>
+    <div class="row"><button id="new">New part</button><button id="rename">Rename ✎</button></div>
+    <div class="row" style="align-items:center">Merge <select id="merge-from"></select> into ✎</div>
+    <div class="row"><button id="merge">Merge</button></div>
     <hr />
     <label><input type="checkbox" id="tint" checked /> Colour by segment</label>
     <label><input type="checkbox" id="wire" /> Wireframe</label>
@@ -51,7 +57,7 @@
     <div class="row" style="align-items:center">Brush <input type="range" id="brush" min="0" max="20" step="0.5" value="3" /> <span id="brush-mm">3 mm</span></div>
     <div class="hint">Click or drag on the head to move what is under the brush into the part marked ✎. Only parts that are shown get repainted, so hide a part to protect it. Brush 0 takes one triangle. While painting, right-drag turns the head.</div>
     <div class="row"><button id="undo">Undo (Ctrl+Z)</button><button id="reset">Reset</button></div>
-    <div class="row"><button id="download">Download segments.bin</button></div>
+    <div class="row"><button id="download">Download segments.bin + .json</button></div>
   </div>
   <div id="status">Loading the head…</div>
   <script type="module" src="./playground.js"></script>

@@ -188,3 +188,9 @@ fl=lab[F]; cnt=np.stack([(fl==k).sum(1) for k in range(len(NAMES))],1); flab=cnt
 for k,n in enumerate(NAMES[1:],1): print(f'{n:13s} verts {int((lab==k).sum()):6d}  tris {int((flab==k).sum()):6d}')
 assert (flab>0).all()
 open(ROOT+'/public/models/segments.bin','wb').write((flab-1).astype(np.uint8).tobytes())
+# the parts' names and colours, in the same order, for the playground
+COLORS=['#4aa8ff','#b36bff','#ffffff','#ff4d6d','#ff9f1c','#3d5a80','#2ec4b6','#ffd166','#06d6a0','#00bbf9',
+        '#ff8fab','#8ac926','#c77dff','#8d99ae','#e9c46a','#d8dde6','#bc6c25']
+TITLES=['Eyeballs','Eyelids and lashes','Teeth','Upper lip','Lower lip','Inside the mouth','Around the mouth','Nose',
+        'Forehead','Temples','Cheeks','Chin','Ears','Head','Neck','Shirt and shoulders','Jaw']
+json.dump({'segments':[{'name':n,'color':c} for n,c in zip(TITLES,COLORS)]},open(ROOT+'/public/models/segments.json','w'),indent=1)

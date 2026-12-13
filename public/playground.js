@@ -1,33 +1,18 @@
 // Face segment playground: the open-mouth head (models/joi-head.glb) split
-// into parts (models/segments.bin, one label per triangle, made by
-// scripts/rebuild/segment.py). Each part can be shown or hidden, and in paint
-// mode triangles can be moved into another part with the mouse. Edits are
-// kept in this browser (localStorage) and can be downloaded as segments.bin.
+// into parts. models/segments.bin holds one part number per triangle (made by
+// scripts/rebuild/segment.py) and models/segments.json the parts' names and
+// colours, in that order. Parts can be shown or hidden, painted with the mouse,
+// created, renamed, recoloured and merged. Edits are kept in this browser
+// (localStorage) and can be downloaded as a new segments.bin and .json.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-// In the order of the labels in segments.bin.
-const SEGMENTS = [
-  { name: 'Eyeballs', color: '#4aa8ff' },
-  { name: 'Eyelids and lashes', color: '#b36bff' },
-  { name: 'Teeth', color: '#ffffff' },
-  { name: 'Upper lip', color: '#ff4d6d' },
-  { name: 'Lower lip', color: '#ff9f1c' },
-  { name: 'Inside the mouth', color: '#3d5a80' },
-  { name: 'Around the mouth', color: '#2ec4b6' },
-  { name: 'Nose', color: '#ffd166' },
-  { name: 'Forehead', color: '#06d6a0' },
-  { name: 'Temples', color: '#00bbf9' },
-  { name: 'Cheeks', color: '#ff8fab' },
-  { name: 'Chin', color: '#8ac926' },
-  { name: 'Ears', color: '#c77dff' },
-  { name: 'Head', color: '#8d99ae' },
-  { name: 'Neck', color: '#e9c46a' },
-  { name: 'Shirt and shoulders', color: '#d8dde6' },
-  { name: 'Jaw', color: '#bc6c25' },
-];
 const STORE = 'joi-playground-segments';
+const STORE_PARTS = 'joi-playground-parts';
+// Colours for new parts, then random ones.
+const PALETTE = ['#e63946', '#2a9d8f', '#f72585', '#7209b7', '#4361ee', '#80ed99', '#ffb703', '#fb8500',
+  '#9d4edd', '#06aed5', '#f15bb5', '#00f5d4', '#a7c957', '#bc4749', '#6a4c93', '#1982c4'];
 
 const canvas = document.getElementById('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -56,9 +41,13 @@ addEventListener('resize', resize);
 resize();
 
 const status = document.getElementById('status');
-const [gltf, original] = await Promise.all([
+const paint = document.getElementById('paint');
+const brush = document.getElementById('brush');
+const brushMm = document.getElementById('brush-mm');
+const [gltf, original, originalParts] = await Promise.all([
   new GLTFLoader().loadAsync('./models/joi-head.glb'),
   fetch('./models/segments.bin').then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)),
+  fetch('./models/segments.json').then((r) => r.json()).then((j) => j.segments),
 ]);
 let head;
 gltf.scene.traverse((o) => { if (o.isMesh && !head) head = o; });
@@ -67,16 +56,22 @@ const index = geo.index.array;
 const nTri = index.length / 3;
 if (original.length !== nTri) status.textContent = 'segments.bin does not match the head model';
 
-// The labels being edited: the saved edits if there are any, else the file.
+// The parts ({name, color, shown, gone}) and the labels being edited: the
+// saved edits if there are any, else the files. A merged-away part stays in
+// the list as gone, so part numbers never change while editing.
+const fresh = () => originalParts.map((p) => ({ name: p.name, color: p.color, shown: true, gone: false }));
+let parts = fresh();
 const labels = Uint8Array.from(original);
-let edited = false;
 try {
   const saved = localStorage.getItem(STORE);
+  const savedParts = JSON.parse(localStorage.getItem(STORE_PARTS) || 'null');
   if (saved) {
     const b = Uint8Array.from(atob(saved), (c) => c.charCodeAt(0));
-    if (b.length === nTri) { labels.set(b); edited = true; }
-  }
+    const list = savedParts ?? parts;
+    if (b.length === nTri && b.every((v) => v < list.length && !list[v].gone)) { labels.set(b); parts = list; }
+  } else if (savedParts) parts = savedParts;
 } catch { /* no saved edits */ }
+parts.forEach((p) => { p.shown = true; });
 
 // Triangle centres and normals, for the brush.
 const pos = geo.attributes.position.array;
@@ -91,32 +86,36 @@ const normal = new Float32Array(nTri * 3);
     normal.set([n.x, n.y, n.z], 3 * f);
   }
 }
+if (!geo.boundingSphere) geo.computeBoundingSphere();
+if (!geo.boundingBox) geo.computeBoundingBox();
 
-// One mesh per segment, sharing the head's vertices. Each has room for every
-// triangle, so repainting only rewrites its index and draw range.
-const meshes = SEGMENTS.map((seg) => {
+// One mesh per part, made when first needed, sharing the head's vertices. Each
+// has room for every triangle, so repainting only rewrites its index.
+const meshes = [];
+function meshFor(k) {
+  if (meshes[k]) return meshes[k];
   const g = new THREE.BufferGeometry();
   for (const [n, a] of Object.entries(geo.attributes)) g.setAttribute(n, a);
   const idx = new THREE.BufferAttribute(new Uint32Array(nTri * 3), 1);
   idx.setUsage(THREE.DynamicDrawUsage);
   g.setIndex(idx);
-  g.boundingSphere = geo.boundingSphere ?? (geo.computeBoundingSphere(), geo.boundingSphere);
-  g.boundingBox = geo.boundingBox ?? (geo.computeBoundingBox(), geo.boundingBox);
+  g.boundingSphere = geo.boundingSphere;
+  g.boundingBox = geo.boundingBox;
   const textured = head.material.clone();
   textured.side = THREE.DoubleSide;
-  const tinted = new THREE.MeshStandardMaterial({ color: seg.color, roughness: 0.6, side: THREE.DoubleSide });
+  const tinted = new THREE.MeshStandardMaterial({ color: parts[k].color, roughness: 0.6, side: THREE.DoubleSide });
   const mesh = new THREE.Mesh(g, tinted);
   mesh.userData = { textured, tinted, tris: new Int32Array(nTri), count: 0 };
   scene.add(mesh);
-  return mesh;
-});
+  return (meshes[k] = mesh);
+}
 
-// Write every segment's triangles from the labels.
+// Write every part's triangles from the labels.
 function rebuild() {
-  for (const m of meshes) m.userData.count = 0;
+  parts.forEach((p, k) => { meshFor(k).userData.count = 0; });
   for (let f = 0; f < nTri; f++) {
-    const u = meshes[labels[f]].userData;
-    const ix = meshes[labels[f]].geometry.index.array;
+    const m = meshes[labels[f]];
+    const u = m.userData, ix = m.geometry.index.array;
     const k = u.count++;
     u.tris[k] = f;
     ix[3 * k] = index[3 * f]; ix[3 * k + 1] = index[3 * f + 1]; ix[3 * k + 2] = index[3 * f + 2];
@@ -132,42 +131,105 @@ function rebuild() {
   });
 }
 
-// The panel: a switch per segment, and its name picks the part to paint into.
+// --- the panel: a row per part
 const segs = document.getElementById('segs');
-const counts = [];
-const rows = [];
+const mergeFrom = document.getElementById('merge-from');
+let counts = [];
+let boxes = [];
+let rows = [];
 let target = 0;
-const boxes = SEGMENTS.map((seg, k) => {
-  const row = document.createElement('div');
-  row.className = 'seg';
-  row.innerHTML = `<label><input type="checkbox" checked /><span class="sw" style="background:${seg.color}"></span></label><span class="name">${seg.name}</span><span class="count"></span>`;
-  const box = row.querySelector('input');
-  box.addEventListener('change', apply);
-  row.querySelector('.name').addEventListener('click', () => pick(k));
-  counts.push(row.querySelector('.count'));
-  rows.push(row);
-  segs.appendChild(row);
-  return box;
-});
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+function renderPanel() {
+  segs.textContent = '';
+  counts = []; boxes = []; rows = [];
+  parts.forEach((p, k) => {
+    if (p.gone) return;
+    const row = document.createElement('div');
+    row.className = 'seg';
+    row.innerHTML = `<input type="checkbox" ${p.shown ? 'checked' : ''} /><span class="sw" style="background:${p.color}" title="Change colour"><input type="color" value="${p.color}" /></span><span class="name" title="Click to choose, double-click to rename">${esc(p.name)}</span><span class="count"></span>`;
+    const box = row.querySelector('input[type=checkbox]');
+    box.addEventListener('change', () => { p.shown = box.checked; apply(); });
+    const col = row.querySelector('input[type=color]');
+    col.addEventListener('input', () => recolour(k, col.value));
+    col.addEventListener('change', () => save());
+    const name = row.querySelector('.name');
+    name.addEventListener('click', () => pick(k));
+    name.addEventListener('dblclick', () => rename(k));
+    counts[k] = row.querySelector('.count');
+    counts[k].textContent = (meshes[k]?.userData.count ?? 0).toLocaleString();
+    boxes[k] = box;
+    rows[k] = row;
+    segs.appendChild(row);
+  });
+  mergeFrom.innerHTML = parts.map((p, k) => (p.gone || k === target ? '' : `<option value="${k}">${esc(p.name)}</option>`)).join('');
+  rows.forEach((r, i) => r?.classList.toggle('target', i === target));
+}
 function pick(k) {
   target = k;
-  rows.forEach((r, i) => r.classList.toggle('target', i === k));
-  if (!boxes[k].checked) { boxes[k].checked = true; apply(); }
+  if (!parts[k].shown) { parts[k].shown = true; apply(); }
+  renderPanel();
+  showStatus();
 }
+function recolour(k, color) {
+  parts[k].color = color;
+  meshFor(k).userData.tinted.color.set(color);
+  rows[k].querySelector('.sw').style.background = color;
+}
+
+// Changes to the list of parts are undone by restoring a snapshot.
+const undoStack = [];
+const snapshot = () => ({ parts: parts.map((p) => ({ ...p })), labels: Uint8Array.from(labels), target });
+function pushUndo(entry) { undoStack.push(entry); if (undoStack.length > 100) undoStack.shift(); }
+
+function rename(k) {
+  const name = prompt('New name for this part:', parts[k].name)?.trim();
+  if (!name || name === parts[k].name) return;
+  pushUndo(snapshot());
+  parts[k].name = name;
+  renderPanel(); save();
+}
+function newPart() {
+  const used = new Set(parts.filter((p) => !p.gone).map((p) => p.color.toLowerCase()));
+  const color = PALETTE.find((c) => !used.has(c)) ?? `#${new THREE.Color().setHSL(Math.random(), 0.7, 0.6).getHexString()}`;
+  const name = prompt('Name of the new part:', `Part ${parts.filter((p) => !p.gone).length + 1}`)?.trim();
+  if (!name) return;
+  if (parts.length >= 255) { alert('There can be at most 255 parts.'); return; }
+  pushUndo(snapshot());
+  parts.push({ name, color, shown: true, gone: false });
+  rebuild();
+  pick(parts.length - 1);
+  save();
+  if (!paint.checked) setPaint(true);
+}
+function merge() {
+  const from = Number(mergeFrom.value);
+  if (!Number.isInteger(from) || from === target || parts[from]?.gone) return;
+  pushUndo(snapshot());
+  for (let f = 0; f < nTri; f++) if (labels[f] === from) labels[f] = target;
+  parts[from].gone = true;
+  rebuild(); apply(); renderPanel(); save();
+}
+document.getElementById('new').onclick = newPart;
+document.getElementById('rename').onclick = () => rename(target);
+document.getElementById('merge').onclick = merge;
+
 rebuild();
-pick(0);
+renderPanel();
+pick(parts.findIndex((p) => !p.gone));
 
 const tint = document.getElementById('tint');
 const wire = document.getElementById('wire');
 const ghost = document.getElementById('rest-ghost');
 for (const el of [tint, wire, ghost]) el.addEventListener('change', apply);
-document.getElementById('all').onclick = () => { boxes.forEach((b) => { b.checked = true; }); apply(); };
-document.getElementById('none').onclick = () => { boxes.forEach((b) => { b.checked = false; }); apply(); };
+const setAll = (on) => { parts.forEach((p) => { p.shown = on; }); boxes.forEach((b) => { if (b) b.checked = on; }); apply(); };
+document.getElementById('all').onclick = () => setAll(true);
+document.getElementById('none').onclick = () => setAll(false);
 
 function apply() {
   meshes.forEach((mesh, k) => {
-    const on = boxes[k].checked;
-    const faint = !on && ghost.checked;
+    const p = parts[k];
+    const on = !!p && !p.gone && p.shown;
+    const faint = !!p && !p.gone && !on && ghost.checked;
     mesh.visible = on || faint;
     mesh.userData.faint = faint;
     const mat = tint.checked ? mesh.userData.tinted : mesh.userData.textured;
@@ -181,9 +243,6 @@ function apply() {
 apply();
 
 // --- painting
-const paint = document.getElementById('paint');
-const brush = document.getElementById('brush');
-const brushMm = document.getElementById('brush-mm');
 const ring = new THREE.Mesh(
   new THREE.RingGeometry(0.85, 1, 48),
   new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, depthTest: false, side: THREE.DoubleSide }),
@@ -216,11 +275,9 @@ function hitAt(ev) {
   const shown = meshes.filter((m) => m.visible && !m.userData.faint);
   const hit = raycaster.intersectObjects(shown, false)[0];
   if (!hit) return null;
-  const f = hit.object.userData.tris[hit.faceIndex];
-  return { f, point: hit.point };
+  return { f: hit.object.userData.tris[hit.faceIndex], point: hit.point };
 }
 
-const undoStack = [];
 let stroke = null;
 function paintAt(h) {
   const r = Number(brush.value) / 1000;
@@ -235,7 +292,7 @@ function paintAt(h) {
   if (r > 0) {
     const r2 = r * r;
     for (let f = 0; f < nTri; f++) {
-      if (labels[f] === target || !boxes[labels[f]].checked) continue;
+      if (labels[f] === target || !parts[labels[f]].shown) continue;
       const dx = centre[3 * f] - p.x, dy = centre[3 * f + 1] - p.y, dz = centre[3 * f + 2] - p.z;
       if (dx * dx + dy * dy + dz * dz > r2) continue;
       // facing the same way as the clicked spot, so the brush does not reach
@@ -269,8 +326,7 @@ canvas.addEventListener('pointerdown', (ev) => {
   placeRing(h);
 });
 canvas.addEventListener('pointermove', (ev) => {
-  if (!paint.checked) return;
-  if (pending) return;
+  if (!paint.checked || pending) return;
   pending = requestAnimationFrame(() => {
     pending = null;
     const h = hitAt(ev);
@@ -280,11 +336,7 @@ canvas.addEventListener('pointermove', (ev) => {
 });
 function endStroke() {
   if (!stroke) return;
-  if (stroke.size) {
-    undoStack.push(stroke);
-    if (undoStack.length > 100) undoStack.shift();
-    save();
-  }
+  if (stroke.size) { pushUndo({ paint: stroke }); save(); }
   stroke = null;
 }
 canvas.addEventListener('pointerup', endStroke);
@@ -294,49 +346,70 @@ canvas.addEventListener('pointerleave', () => { if (!stroke) ring.visible = fals
 function undo() {
   const s = undoStack.pop();
   if (!s) return;
-  for (const [f, old] of s) labels[f] = old;
-  rebuild();
-  save();
+  if (s.paint) for (const [f, old] of s.paint) labels[f] = old;
+  else {
+    parts = s.parts;
+    labels.set(s.labels);
+    target = s.target;
+    parts.forEach((p, k) => { if (meshes[k]) meshes[k].userData.tinted.color.set(p.color); });
+  }
+  rebuild(); apply(); renderPanel(); save();
 }
 function save() {
-  edited = labels.some((v, i) => v !== original[i]);
+  const sameParts = parts.length === originalParts.length
+    && parts.every((p, k) => !p.gone && p.name === originalParts[k].name && p.color === originalParts[k].color);
+  const sameLabels = labels.every((v, i) => v === original[i]);
   try {
-    if (edited) {
+    if (sameParts && sameLabels) { localStorage.removeItem(STORE); localStorage.removeItem(STORE_PARTS); }
+    else {
       let bin = '';
       for (let i = 0; i < labels.length; i += 0x8000) bin += String.fromCharCode(...labels.subarray(i, i + 0x8000));
       localStorage.setItem(STORE, btoa(bin));
-    } else localStorage.removeItem(STORE);
+      localStorage.setItem(STORE_PARTS, JSON.stringify(parts.map(({ name, color, gone }) => ({ name, color, shown: true, gone }))));
+    }
   } catch { /* storage full or off: edits last until the page is closed */ }
   showStatus();
 }
 document.getElementById('undo').onclick = undo;
 document.getElementById('reset').onclick = () => {
-  if (!confirm('Throw away your painted changes and go back to the original segments?')) return;
-  const s = new Map();
-  for (let f = 0; f < nTri; f++) if (labels[f] !== original[f]) s.set(f, labels[f]);
-  if (s.size) undoStack.push(s);
+  if (!confirm('Throw away all your changes (painting, new, renamed and merged parts) and go back to the original segments?')) return;
+  pushUndo(snapshot());
+  parts.forEach((p, k) => { if (meshes[k]) meshes[k].userData.count = 0; });
+  parts = fresh();
   labels.set(original);
-  rebuild();
-  save();
+  parts.forEach((p, k) => { if (meshes[k]) meshes[k].userData.tinted.color.set(p.color); });
+  target = 0;
+  rebuild(); apply(); renderPanel(); save();
 };
-document.getElementById('download').onclick = () => {
+
+// Download: parts numbered afresh without the merged-away ones.
+function download(name, data, type) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([labels], { type: 'application/octet-stream' }));
-  a.download = 'segments.bin';
+  a.href = URL.createObjectURL(new Blob([data], { type }));
+  a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+document.getElementById('download').onclick = () => {
+  const keep = parts.map((p, k) => k).filter((k) => !parts[k].gone);
+  const remap = new Uint8Array(256);
+  keep.forEach((k, i) => { remap[k] = i; });
+  download('segments.bin', labels.map((v) => remap[v]), 'application/octet-stream');
+  const json = { segments: keep.map((k) => ({ name: parts[k].name, color: parts[k].color })) };
+  setTimeout(() => download('segments.json', `${JSON.stringify(json, null, 1)}\n`, 'application/json'), 300);
 };
 addEventListener('keydown', (ev) => {
-  if (ev.target instanceof HTMLInputElement && ev.target.type !== 'checkbox' && ev.target.type !== 'range') return;
+  if (ev.target instanceof HTMLSelectElement) return;
+  if (ev.target instanceof HTMLInputElement && !['checkbox', 'range'].includes(ev.target.type)) return;
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); undo(); }
   else if (ev.key.toLowerCase() === 'p' && !ev.ctrlKey && !ev.metaKey) setPaint(!paint.checked);
 });
 
 function showStatus() {
   const changed = labels.reduce((a, v, i) => a + (v !== original[i]), 0);
-  const edits = changed ? ` ${changed.toLocaleString()} triangles repainted (kept in this browser).` : '';
+  const edits = changed ? ` ${changed.toLocaleString()} triangles changed part (kept in this browser).` : '';
   status.textContent = (paint.checked
-    ? `Painting into ${SEGMENTS[target].name}: left-drag paints, right-drag turns, scroll zooms.`
+    ? `Painting into ${parts[target]?.name}: left-drag paints, right-drag turns, scroll zooms.`
     : 'Drag to turn, scroll to zoom, right-drag to move.') + edits;
 }
 showStatus();
@@ -345,5 +418,8 @@ renderer.setAnimationLoop(() => {
   controls.update();
   renderer.render(scene, camera);
 });
-// For tests: the segment meshes and the painting helpers.
-window.playground = { meshes, boxes, apply, camera, controls, renderer, scene, labels, pick, setPaint, undo, brush };
+// For tests: the meshes and the editing helpers.
+window.playground = {
+  meshes, get boxes() { return boxes; }, apply, camera, controls, renderer, scene, labels, get parts() { return parts; },
+  pick, setPaint, undo, brush, merge, mergeFrom,
+};

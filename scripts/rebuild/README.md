@@ -26,4 +26,5 @@ from a work folder, they read and write their intermediate files there).
   eyelids, teeth, upper and lower lip, inside of the mouth, skin round the
   mouth, nose, forehead, temples, cheeks, chin, jaw, ears, head, neck, shirt
   and shoulders; every triangle gets one) and writes
-  `public/models/segments.bin`, one byte per triangle, for `playground.html`.
+  `public/models/segments.bin`, one byte per triangle, and `segments.json`, the
+  parts' names and colours, for `playground.html`.

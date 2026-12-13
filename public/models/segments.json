@@ -1,0 +1,72 @@
+{
+ "segments": [
+  {
+   "name": "Eyeballs",
+   "color": "#4aa8ff"
+  },
+  {
+   "name": "Eyelids and lashes",
+   "color": "#b36bff"
+  },
+  {
+   "name": "Teeth",
+   "color": "#ffffff"
+  },
+  {
+   "name": "Upper lip",
+   "color": "#ff4d6d"
+  },
+  {
+   "name": "Lower lip",
+   "color": "#ff9f1c"
+  },
+  {
+   "name": "Inside the mouth",
+   "color": "#3d5a80"
+  },
+  {
+   "name": "Around the mouth",
+   "color": "#2ec4b6"
+  },
+  {
+   "name": "Nose",
+   "color": "#ffd166"
+  },
+  {
+   "name": "Forehead",
+   "color": "#06d6a0"
+  },
+  {
+   "name": "Temples",
+   "color": "#00bbf9"
+  },
+  {
+   "name": "Cheeks",
+   "color": "#ff8fab"
+  },
+  {
+   "name": "Chin",
+   "color": "#8ac926"
+  },
+  {
+   "name": "Ears",
+   "color": "#c77dff"
+  },
+  {
+   "name": "Head",
+   "color": "#8d99ae"
+  },
+  {
+   "name": "Neck",
+   "color": "#e9c46a"
+  },
+  {
+   "name": "Shirt and shoulders",
+   "color": "#d8dde6"
+  },
+  {
+   "name": "Jaw",
+   "color": "#bc6c25"
+  }
+ ]
+}
