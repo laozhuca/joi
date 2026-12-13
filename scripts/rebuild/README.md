@@ -10,6 +10,8 @@ from a work folder, they read and write their intermediate files there).
 - `hair.py`, `hair2.py`, `hair_normals.py`: cut her hair and ears out of the old
   bust (what lies in front of the new head and is hair coloured), and write
   `public/models/joi-hair.glb`.
+- `iris_color.py`: recolours the eyeball model's iris to the head's painted blue
+  (`public/models/parts/eyeball-color.jpg`, used in place of its own texture).
 - `lm_head.py`, `measure_eyes.py`, `eyes_data.py`: find the eye openings and
   fit the eyeballs (`public/eyes-data.js`, `public/models/eyes/mask-*.png`).
 - `mouth/`: the closing shape, `public/models/mouth.bin`:

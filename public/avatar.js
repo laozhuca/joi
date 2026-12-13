@@ -211,6 +211,11 @@ export class Avatar {
     });
     const partsP = Promise.all(['eyeball', 'lashes'].map((n) => glb(`${dir}parts/${n}.glb?v=1`)
       .then((m) => [n, { geometry: m.geometry, material: m.material }]))).then(Object.fromEntries);
+    // The eyeball model's iris recoloured to the head's painted blue
+    // (scripts/rebuild/iris_color.py); without it the model's own grey-blue.
+    const irisP = new THREE.TextureLoader().loadAsync(`${dir}parts/eyeball-color.jpg?v=1`).then((t) => {
+      t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return t;
+    }).catch(() => null);
     const hairP = glb(`${dir}joi-hair.glb?v=12`);
     const exprP = fetch(`${dir}expressions.bin?v=12`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
     const mouthP = fetch(`${dir}mouth.bin?v=12`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
@@ -218,7 +223,8 @@ export class Avatar {
       let mesh; g.scene.traverse((o) => { if (o.isMesh && !mesh) mesh = o; });
       return mesh;
     });
-    const [hair, parts, expressions, mouth] = await Promise.all([hairP, partsP, exprP, mouthP]);
+    const [hair, parts, expressions, mouth, iris] = await Promise.all([hairP, partsP, exprP, mouthP, irisP]);
+    if (iris) { iris.anisotropy = parts.eyeball.material.map?.anisotropy ?? 1; parts.eyeball.material.map = iris; }
 
     this.model = new THREE.Group();
     for (const [m, face] of [[head, true], [hair, false]]) {
