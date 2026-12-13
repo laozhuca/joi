@@ -356,7 +356,7 @@ export class Avatar {
             // under her hair.
             {
               float raise = mix(uShrug.x, uShrug.y, smoothstep(-0.03, 0.03, p.x))
-                          * smoothstep(0.055, 0.12, abs(p.x)) * smoothstep(0.03, 0.17, p.y) * (1.0 - smoothstep(0.31, 0.335, p.y));
+                          * smoothstep(0.055, 0.12, abs(p.x)) * smoothstep(0.13, 0.24, p.y) * (1.0 - smoothstep(0.345, 0.37, p.y));
               p.y += raise;
               p.x -= sign(p.x) * raise * 0.2;
             }

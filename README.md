@@ -7,14 +7,14 @@ Talk to Joi with your voice, hear her answer, and watch her talk back.
 - **Voice in** — browser speech recognition (Web Speech API). Tap the mic or press <kbd>Space</kbd>. Hands-free mode starts listening again after Joi finishes.
 - **Brain** — DeepSeek V4 Flash through OpenRouter, called by Joi's own reply server (`server/joi.py`), which holds the key, so visitors need none. When that server can't be reached, a small model (SmolLM2) runs in the visitor's browser instead. This is the same setup as [Navigator](https://github.com/laozhuca/navigator).
 - **Voice out** — [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M)'s "Heart" voice (warm, American), a natural-sounding open voice model that runs in the visitor's browser (`public/voice.js`). A loading bar covers the page while the avatar and the voice model download (about 110 MB the first time, then cached). There is no robotic fallback: replies that aren't in English, or any reply if the voice fails to load, are shown as text only. On the local server, ElevenLabs takes over when `ELEVENLABS_API_KEY` is set. Add `?gpu` to the page address to run Kokoro on the graphics card (WebGPU): much faster, but a ~330 MB first download.
-- **Avatar** — a head-and-shoulders 3D bust made with **Meshy AI** image-to-3D from a concept image, rendered with three.js. The bust has no skeleton, so a vertex shader turns, nods and tilts her head around a pivot in the neck, her ears twitch now and then (and perk up while she listens), and she blinks and glances around. Her eyes are separate parts (`public/eyes.js`): 3D eyeballs fitted to the painted eyes (which the bust cuts away) and wearing them, and upper eyelids with their own lash line and lashes that close down onto the lower lid while her long 3D lashes fold away. She also gestures: she can nod, shake her head, tilt it, wink, roll her eyes and shrug her shoulders. Her replies carry cues like `[shrug]` (see `server/voice.txt`) that are acted out instead of read aloud, and she makes a gesture when asked to, or when her words call for one ("who knows" gets a shrug). She has facial expressions too:
+- **Avatar** — a head-and-shoulders 3D bust made with **Meshy AI** image-to-3D, rendered with three.js. It is in two models: a bald head made with her mouth wide open (`models/joi-head.glb`, from a Gemini edit of the concept image), and her hair and cat ears (`models/joi-hair.glb`), cut from the first bust (`models/joi-bust.glb`). See `scripts/rebuild`. The bust has no skeleton, so a vertex shader turns, nods and tilts her head around a pivot in the neck, her ears twitch now and then (and perk up while she listens), and she blinks and glances around. Her eyes are separate parts (`public/eyes.js`): 3D eyeballs fitted to the painted eyes (which the bust cuts away) and wearing them, and upper eyelids with their own lash line and lashes that close down onto the lower lid while her long 3D lashes fold away. She also gestures: she can nod, shake her head, tilt it, wink, roll her eyes and shrug her shoulders. Her replies carry cues like `[shrug]` (see `server/voice.txt`) that are acted out instead of read aloud, and she makes a gesture when asked to, or when her words call for one ("who knows" gets a shrug). She has facial expressions too:
 - She can smile, grin, laugh, look surprised, pout, say "ooh" and wink, with cues such as `[laugh]` or `[pout]`.
 - Each expression's face was made from a portrait of it (Gemini, `art/expressions`) and a 3D model of that portrait (Meshy).
-- The pipeline transfers each face onto her bust as a smooth change of shape (`models/expressions.bin`, see `scripts/expressions`).
+- The pipeline transfers each face onto her bust as a smooth change of shape (`models/expressions.bin`, see `scripts/expressions`). They were made on the first bust and carried over to the bald head.
 - "ah", "ee" and "f" are speech shapes, so they follow her lip sync.
-- Her eyeballs, upper eyelashes and upper teeth are separate Meshy models (`models/parts`). The eyes turn and the lids close over them without stretching the face. The bust's own upper lashes are folded into the lid edge; its lower lashes are kept, and no lower teeth show.
+- Her eyeballs and upper eyelashes are separate Meshy models (`models/parts`). The eyes turn and the lids close over them without stretching the face. The head's painted lower lashes are kept.
 - `art/expressions/meshy-color-models.jpg` shows the coloured Meshy model of each expression.
-- **Lip sync** — Kokoro's own timing of every sound it speaks drives her mouth. The 8-bit Kokoro model is served from this site (`public/models/kokoro`) with one change: its internal per-sound durations are exposed as an extra output, so each IPA sound's start and end are exact (25 ms steps). `public/lipsync.js` maps the sounds to mouth shapes (open, wide, round, pressed for m/b/p, lip-under-teeth for f/v...) and blends between them. The shader parts her lips along her measured lip line, which is curved and tilted with her face, and moves the jaw; through the opening you see teeth, tongue and the back of the mouth (`public/mouth.js`). Without timing (ElevenLabs, or the GPU model) the mouth follows loudness.
+- **Lip sync** — Kokoro's own timing of every sound it speaks drives her mouth. The 8-bit Kokoro model is served from this site (`public/models/kokoro`) with one change: its internal per-sound durations are exposed as an extra output, so each IPA sound's start and end are exact (25 ms steps). `public/lipsync.js` maps the sounds to mouth shapes (open, wide, round, pressed for m/b/p, lip-under-teeth for f/v...) and blends between them. Since the head was made with its mouth open, a closing shape (`models/mouth.bin`, `scripts/rebuild/mouth`) shuts it, and speech opens it by closing it less: through the opening you see the model's own teeth, tongue and the back of the mouth, which darken as the lips draw together. The shader also shapes her lips along her measured lip line (wide, round, pressed, lip under the teeth). Without timing (ElevenLabs, or the GPU model) the mouth follows loudness.
 
 ![Joi](public/models/joi-bust.png)
 
@@ -59,7 +59,10 @@ The first run asks for an OpenRouter key and stores it in Secret Manager as `JOI
 | File | What it is |
 |---|---|
 | `joi-source.png` | The concept image |
-| `joi-bust.glb` | Meshy image-to-3D model of it (textured, PBR) |
+| `joi-bust.glb` | Meshy image-to-3D model of it (textured, PBR); her hair and ears were cut from it |
+| `joi-head.glb` | The bald, open-mouthed head she is drawn with (Meshy, from a Gemini edit of the concept image) |
+| `joi-hair.glb` | Her hair and cat ears |
+| `mouth.bin` | The shape that closes her mouth |
 | `joi-bust.png` | Meshy's thumbnail |
 | `joi-bust.json` | The Meshy task ID |
 
@@ -81,11 +84,12 @@ public/app.js             speech recognition, reply server / browser model, sent
 public/model.js           in-browser fallback model (SmolLM2)
 public/voice.js           in-browser Kokoro voice (worker), with sound timings
 public/lipsync.js         IPA sounds -> mouth shapes over time
-public/mouth.js           upper teeth (from a Meshy denture, models/parts/teeth.glb), tongue and the inside of the mouth
 public/eyes.js            eyeballs and upper eyelashes (Meshy models in models/parts) and eyelids
 public/models/kokoro/     Kokoro-82M (8-bit) with a durations output
 public/avatar.js          three.js scene, Meshy avatar, talking animation
 scripts/generate-avatar.mjs  Meshy pipeline
+scripts/rebuild/          the bald head, hair cut-out, eyes and mouth closing shape (Python)
+scripts/expressions/      facial expressions
 scripts/build-pages.mjs   static build for GitHub Pages
 ```
 

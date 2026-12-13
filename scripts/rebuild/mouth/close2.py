@@ -21,6 +21,7 @@ cv2.fillPoly(pm,[np.round(np.c_[(poly[:,0]-win[0])/mpp,(win[3]-poly[:,1])/mpp]).
 pm0=pm.astype(bool)
 pm=ndi.binary_erosion(pm0,iterations=int(0.001/mpp))
 near=ndi.binary_dilation(pm0,iterations=int(0.006/mpp))
+near12=ndi.binary_dilation(pm0,iterations=int(0.012/mpp))
 def inmask(P,m):
   c=((P[:,0]-win[0])/mpp).astype(int); r=((win[3]-P[:,1])/mpp).astype(int)
   ok=(c>=0)&(c<N)&(r>=0)&(r<N); out=np.zeros(len(P),bool); out[ok]=m[r[ok],c[ok]]; return out
@@ -31,7 +32,8 @@ reg=np.where((np.abs(HV[:,0])<0.07)&(HV[:,1]>0.35)&(HV[:,1]<0.48)&(HV[:,2]>0.03)
 Ho=Hits(HV,HF,(-0.08,0.08,0.34,0.5)); Hc=Hits(CV,CF,(-0.08,0.08,0.34,0.5))
 front_o=np.array([Ho.z(x,y) for x,y in HV[reg,:2]])
 hidden=HV[reg,2]<front_o-0.001
-interior=inpoly(HV[reg])|(hidden&(HV[reg,1]<Lo[2,1]-0.006))
+# (hidden counts only near the mouth: the skin under the chin is hidden too)
+interior=inpoly(HV[reg])|(hidden&(HV[reg,1]<Lo[2,1]-0.006)&(inmask(HV[reg],near12)|(HV[reg,1]>0.40)))
 print('region',len(reg),'interior',interior.sum())
 # snap the outside onto the closed surface (along z), fading out over 25 mm from the mouth
 outs=reg[~interior]
