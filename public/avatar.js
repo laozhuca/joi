@@ -101,7 +101,10 @@ const GESTURES = { nod: 0.9, shake: 1.05, tilt: 1.7, wink: 0.6, eyeroll: 1.5, sh
 // from expression portraits and 3D models of them, see art/expressions). The
 // open-mouthed ones also open the mouth through the lip-sync rig (amounts as in
 // lipsync.js), which draws the teeth and the inside of the mouth.
-const EXPRESSIONS = ['smile', 'wink', 'grin', 'laugh', 'surprise', 'pout', 'oh'];
+const EXPRESSIONS = ['smile', 'wink', 'grin', 'laugh', 'surprise', 'pout', 'oh', 'ah', 'ee', 'fv'];
+// The last three are mouth shapes of speech: their faces follow the lip sync
+// (how far the jaw drops, how wide the lips are, the lower lip under the teeth).
+const SPEECH_FACES = { ah: (sh) => Math.min(1, sh.jaw / 0.0115), ee: (sh) => sh.wide, fv: (sh) => sh.fv };
 const EXPRESSION_MOUTH = {
   grin: { jaw: 0.004, lift: 0.0035, wide: 0.6 },
   laugh: { jaw: 0.011, lift: 0.004, wide: 0.55 },
@@ -234,8 +237,15 @@ export class Avatar {
   }
 
   // onProgress(0..1) reports the download.
-  async load(url = 'models/joi-bust.glb?v=9', onProgress = () => {}) {
+  async load(url = 'models/joi-bust.glb?v=10', onProgress = () => {}) {
+    // The separate face parts (eyeball, lashes, teeth): Meshy models, loaded alongside.
+    const partsDir = url.replace(/joi-bust\.glb.*$/, 'parts/');
+    const partsP = Promise.all(['eyeball', 'lashes', 'teeth'].map((n) => new GLTFLoader().loadAsync(`${partsDir}${n}.glb?v=1`).then((g) => {
+      let mesh; g.scene.traverse((o) => { if (o.isMesh && !mesh) mesh = o; });
+      return [n, { geometry: mesh.geometry, material: mesh.material }];
+    }))).then(Object.fromEntries);
     const gltf = await new GLTFLoader().loadAsync(url, (e) => e.total && onProgress(e.loaded / e.total));
+    const parts = await partsP;
     gltf.scene.updateMatrixWorld(true);
 
     // Bake every mesh into one space: base of the bust at y=0, centred, HEIGHT tall.
@@ -277,7 +287,7 @@ export class Avatar {
     this.uniforms.uNeck.value.set(this.marks.neckBottom, this.marks.neckTop);
 
     // Teeth, tongue and the back of the mouth, carried by the head.
-    this.inside = buildMouth(MOUTH);
+    this.inside = buildMouth(MOUTH, parts.teeth);
     this.inside.group.matrixAutoUpdate = false;
     this.model.add(this.inside.group);
 
@@ -286,7 +296,7 @@ export class Avatar {
       const { at, k } = EYES[i].surface;
       const qx = x - at[0], qy = y - at[1];
       return k[0] + k[1] * qx + k[2] * qy + k[3] * qx * qx + k[4] * qy * qy + k[5] * qx * qy;
-    });
+    }, parts);
     this.eyes.group.matrixAutoUpdate = false;
     this.model.add(this.eyes.group);
     this.uniforms.uEyeMask0.value = this.eyes.masks[0];
@@ -352,14 +362,14 @@ export class Avatar {
           #endif
           ${common}
           float headWeight(vec3 p) { return smoothstep(uNeck.x, uNeck.y, p.y); }
-          // While she blinks, her 3D eyelashes fold back into the skin, where the
-          // closing eyelid (eyes.js) covers them; it has lashes of its own.
+          // The bust's own 3D eyelashes are folded back into the skin at the edge of
+          // the lid, where they read as eyeliner: her lashes are a separate model
+          // that moves with the eyelid (eyes.js).
           // skinZ: the depth of the skin under p; reach4: how far lashes may stand
           // out of the skin, their height in the middle and at the outer corner;
           // hairTest: 1 to leave hair-coloured points alone; hair: 1 where the
           // texture has the grey of her hair.
           vec3 retract(vec3 p, float blink, vec2 inner, vec2 dir, vec2 n, float len, float up, float down, float skinZ, vec4 reach4, float hairTest, float hair) {
-            if (blink < 0.001) return p;
             vec2 q = p.xy - inner;
             float t = dot(q, dir) / len;
             if (t < -0.25 || t > 1.3) return p;
@@ -373,6 +383,7 @@ export class Avatar {
             float tall = mix(reach4.y, reach4.z, smoothstep(0.8, 1.05, t));
             float w = lashOut * smoothstep(open - 0.004, open - 0.001, h) * (1.0 - smoothstep(open + tall + 0.004, open + tall + 0.012, h))
                     * smoothstep(-0.2, -0.05, t) * (1.0 - smoothstep(1.2, 1.3, t));
+            if (blink < 0.001) return p;
             float k = smoothstep(0.0, 0.3, blink) * w;
             vec2 xy = p.xy + n * (open + (h - open) * 0.35 - h) * k;
             return vec3(xy, mix(p.z, skinZ - 0.002, k));
@@ -400,7 +411,7 @@ export class Avatar {
               vec3 hc = textureLod(map, vMapUv, 1.0).rgb;
               hair = smoothstep(0.45, 0.6, min(hc.g, hc.b));
             #endif
-            ${EYES.map((e, i) => { const f = eyeFrame(e); return `p = retract(p, uBlink.${'xy'[i]}, ${f.inner}, ${f.shape}, ${f.skin(`p.xy - ${f.at}`)}, ${f.lid}, hair);`; }).join('\n            ')}
+            ${EYES.map((e, i) => { const f = eyeFrame(e); return `p = retract(p, 1.0, ${f.inner}, ${f.shape}, ${f.skin(`p.xy - ${f.at}`)}, ${f.lid}, hair);`; }).join('\n            ')}
             // Shrugging: each shoulder rises (and draws in a little), from the
             // side of the neck out, fading into the chest below and stopping
             // under her hair.
@@ -456,6 +467,9 @@ export class Avatar {
             transformed = mix(p, (uHead * vec4(p, 1.0)).xyz, headWeight(position));
           }`);
       shader.fragmentShader = shader.fragmentShader
+        .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+          // Seen through the open mouth, the inside of her cheeks and lips is dark.
+          if (!gl_FrontFacing && abs(vMouth.x) < 3.0 && vMouth.y > -0.08 && vMouth.y < 0.04) gl_FragColor.rgb = vec3(0.045, 0.012, 0.016);`)
         .replace('#include <common>', `#include <common>
           ${common}
           float mouthInside = 0.0;
@@ -688,7 +702,10 @@ export class Avatar {
       // open-mouthed ones open the mouth (no further than speech already does).
       const ew = this.uniforms.uExp.value;
       const dtE = Math.min(0.05, Math.max(0, t - (this.lastT ?? t)));
-      EXPRESSIONS.forEach((n, i) => { ew[i] += (gs.exp[n] - ew[i]) * (1 - Math.exp(-dtE / 0.06)); });
+      EXPRESSIONS.forEach((n, i) => {
+        const goal = SPEECH_FACES[n] ? 0.8 * SPEECH_FACES[n](this.shape) : gs.exp[n];
+        ew[i] += (goal - ew[i]) * (1 - Math.exp(-dtE / (SPEECH_FACES[n] ? 0.03 : 0.06)));
+      });
       if (!this.held) EXPRESSIONS.forEach((n, i) => {
         const o = EXPRESSION_MOUTH[n];
         if (!o || ew[i] < 0.001) return;

@@ -121,8 +121,58 @@ function strip(place, sMax, segments = 48) {
   return geo;
 }
 
+// The teeth model (models/parts/teeth.glb, a Meshy denture: upper and lower
+// rows with gums, front towards +z, in its own units). Measured on the model:
+// where the rows part, and the front and biting edge of each row's front teeth.
+const DENTURE = {
+  cut: -0.04,                        // y between the rows
+  upper: { edge: 0.032, front: 0.649, gum: 0.31 },   // biting edge, front, top of the crowns
+  lower: { edge: -0.112, front: 0.694, gum: -0.342 },
+  scale: 0.04,                       // metres per model unit
+};
+
+// One row of the denture, placed in the mouth: its front teeth's biting edge
+// `v` above the lip line and their front at depth z. Gums beyond the crowns are
+// squashed so they stay inside her face.
+function dentureRow(teeth, upper, place, turn) {
+  const src = teeth.geometry.index ? teeth.geometry.toNonIndexed() : teeth.geometry.clone();
+  const pos = src.attributes.position;
+  const keep = [];
+  for (let f = 0; f < pos.count; f += 3) {
+    const cy = (pos.getY(f) + pos.getY(f + 1) + pos.getY(f + 2)) / 3;
+    if ((cy > DENTURE.cut) === upper) keep.push(f);
+  }
+  const geo = new THREE.BufferGeometry();
+  for (const name of Object.keys(src.attributes)) {
+    const a = src.attributes[name], n = a.itemSize;
+    const out = new Float32Array(keep.length * 3 * n);
+    keep.forEach((f, j) => { for (let k = 0; k < 3 * n; k++) out[j * 3 * n + k] = a.array[f * n + k]; });
+    geo.setAttribute(name, new THREE.BufferAttribute(out, n));
+  }
+  const R = upper ? DENTURE.upper : DENTURE.lower;
+  const p = geo.attributes.position;
+  for (let k = 0; k < p.count; k++) {
+    let y = p.getY(k);
+    if (upper ? y > R.gum : y < R.gum) y = R.gum + (y - R.gum) * 0.35;
+    const q = place(p.getX(k) * DENTURE.scale, (y - R.edge) * DENTURE.scale, (p.getZ(k) - R.front) * DENTURE.scale);
+    p.setXYZ(k, q.x, q.y, q.z);
+  }
+  const nrm = geo.attributes.normal;
+  if (nrm) for (let k = 0; k < nrm.count; k++) {
+    const q = turn(nrm.getX(k), nrm.getY(k), nrm.getZ(k));
+    nrm.setXYZ(k, q.x, q.y, q.z);
+  } else geo.computeVertexNormals();
+  const mat = teeth.material.clone();
+  Object.assign(mat, { roughness: 0.5, metalness: 0 });
+  mat.color = new THREE.Color(0xe6dfd8);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
 // m: the measured mouth (see avatar.js): {center, angle, halfWidth, line, depth}.
-export function buildMouth(m) {
+// teeth: the denture model ({geometry, material}); without it, painted teeth.
+export function buildMouth(m, teeth) {
   const poly = (c, x) => c.reduce((acc, k) => acc * x + k, 0);
   const du = new THREE.Vector2(Math.cos(m.angle), Math.sin(m.angle));
   const dv = new THREE.Vector2(-du.y, du.x);
@@ -147,13 +197,20 @@ export function buildMouth(m) {
     map, roughness: 0.3, metalness: 0, color: 0xd6d0cb,
   });
   // Upper teeth: gum from 9 mm above the lip line down to the biting edge 5.5 mm below.
-  const upper = new THREE.Mesh(
+  // (The denture model, when there is one: x across, y up, z forward from its
+  // front teeth's biting edge, turned with the mouth.)
+  const tilt = (x, y, ztop, v0, z0) => new THREE.Vector3(
+    m.center[0] + du.x * x + dv.x * (y + v0 + poly(m.line, 0)),
+    m.center[1] + du.y * x + dv.y * (y + v0 + poly(m.line, 0)),
+    z0 + ztop);
+  const turn = (x, y, z) => new THREE.Vector3(du.x * x + dv.x * y, du.y * x + dv.y * y, z);
+  const upper = teeth ? dentureRow(teeth, true, (x, y, z) => tilt(x, y, z, -0.0045, front - 0.0055), turn) : new THREE.Mesh(
     strip((s, f) => at(s, 0.009 - f * 0.0145, arch(s)), 0.95),
     toothMat(paintRow(UPPER, false)),
   );
   // Lower teeth: just behind the upper ones (a natural overbite), from 3 mm below
   // the lip line down into the gum.
-  const lower = new THREE.Mesh(
+  const lower = teeth ? dentureRow(teeth, false, (x, y, z) => tilt(x, y, z, -0.0035, front - 0.0085), turn) : new THREE.Mesh(
     strip((s, f) => at(s * 0.92, -0.0032 - f * 0.011, arch(s * 0.92, 0.0018)), 0.92),
     toothMat(paintRow(LOWER, true)),
   );
@@ -167,7 +224,7 @@ export function buildMouth(m) {
   tongue.rotation.z = m.angle;
   // The back of the mouth: a dark curved wall behind everything.
   const back = new THREE.Mesh(
-    strip((s, f) => at(s, 0.012 - f * 0.047, front - 0.04 - 0.012 * s * s), 1.05, 32),
+    strip((s, f) => at(s, 0.014 - f * 0.052, front - 0.04 - 0.012 * s * s), 1.5, 40),
     new THREE.MeshBasicMaterial({ color: 0x1c0609 }),
   );
   group.add(upper, back);

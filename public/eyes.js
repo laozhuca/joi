@@ -1,15 +1,16 @@
-// Joi's eyes as separate parts: an eyeball behind each eye opening and an upper
-// eyelid with its own lashes that closes over it.
+// Joi's eyes as separate parts: an eyeball behind each eye opening, an upper
+// eyelid that closes over it, and her eyelashes.
 //
-// The eyeballs are spheres fitted to the painted eyes on the bust (their
-// surface is a sphere of 3.2 cm radius to within 0.2 mm), wearing the painted
-// eye itself (models/eyes/eye-*.jpg, captured from the bust's texture, with the
-// sclera filled out beyond the opening and the iris completed under the
-// eyeliner). The bust cuts its painted eye away (models/eyes/mask-*.png) and the
-// eyeballs show only through that hole (stencil), so they can turn to look
-// around. The lids are rebuilt every frame from the shape of the opening: skin
-// that comes down from under the eyeliner to the lower lid, a dark lash line
-// along the edge, and a fringe of lashes that turn from up to down as it shuts.
+// The eyeballs sit where spheres fitted to the painted eyes on the bust are
+// (3.2 cm radius, to within 0.2 mm). Each is a 3D eyeball model
+// (models/parts/eyeball.glb) with its iris sized and aimed like the painted one.
+// The bust cuts its painted eye away (models/eyes/mask-*.png) and the eyeballs
+// show only through that hole (stencil), so they can turn to look around. The
+// lids are rebuilt every frame from the shape of the opening: skin that comes
+// down from under the eyeliner to the lower lid, with a dark lash line along the
+// edge. The lashes are a 3D model too (models/parts/lashes.glb): the upper ones
+// ride on the edge of the lid and turn down as it shuts, the lower ones sit
+// along the lower lid. The bust's own lashes are hidden (avatar.js).
 import * as THREE from 'three';
 
 const mm = (a) => a.map((v) => v / 1000);
@@ -21,6 +22,7 @@ const mm = (a) => a.map((v) => v / 1000);
 export const EYEBALLS = [
   {
     name: 'L', center: [-0.04773, 0.55851, 0.09879], radius: 0.032,
+    iris: [-0.05207, 0.55930], irisDeg: 20.5,   // the painted iris: its centre, and its size on the ball
     box: [-0.095, 0.534, -0.015, 0.584],
     inner: [-0.03253, 0.55248], outer: [-0.07266, 0.55862],
     top: mm([1.5, 4.4, 5.4, 6.2, 7.1, 7.8, 8.2, 8.5, 8.9, 9.6, 10.3, 10.7, 11.1, 11.4, 11.7, 11.9, 12.0, 12.2, 12.2, 12.3, 12.3, 12.1, 12.0, 11.9, 11.9, 11.9, 11.9, 11.8, 11.4, 10.9, 10.2, 9.6, 9.1, 8.9, 8.7, 8.4, 7.9, 7.2, 6.3, 5.2, 2.0]),
@@ -39,6 +41,7 @@ export const EYEBALLS = [
   },
   {
     name: 'R', center: [0.06224, 0.55276, 0.08817], radius: 0.032,
+    iris: [0.07006, 0.55247], irisDeg: 20.5,
     box: [0.030, 0.526, 0.110, 0.576],
     inner: [0.05111, 0.54664], outer: [0.09137, 0.54913],
     top: mm([1.5, 4.2, 5.0, 5.7, 6.1, 6.4, 6.8, 7.6, 8.5, 9.2, 9.6, 10.2, 10.7, 11.1, 11.1, 11.1, 11.4, 11.7, 12.1, 12.1, 12.1, 12.1, 12.2, 12.2, 12.2, 12.1, 12.0, 11.8, 11.3, 10.9, 10.1, 9.6, 9.2, 9.0, 8.8, 8.2, 7.7, 7.0, 6.3, 5.5, 2.2]),
@@ -69,40 +72,74 @@ const ROSE = [196, 122, 124].map(lin);    // eyeshadow just above the lash line
 const CREASE = [186, 124, 122].map(lin);
 const LINE = [34, 18, 20].map(lin);       // the lash line
 
-// A strip of dark lash strands, roots along the bottom, tips at the top.
-function lashTexture() {
-  const c = document.createElement('canvas');
-  c.width = 1024; c.height = 128;
-  const g = c.getContext('2d');
-  g.clearRect(0, 0, c.width, c.height);
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < 150; i++) {
-    const u = (i + rnd() * 0.8) / 150;
-    const x = u * c.width;
-    const len = c.height * (0.55 + 0.45 * rnd());
-    const lean = (u - 0.35) * 60 + (rnd() - 0.5) * 18;   // fanning towards the outer corner
-    const w = 2.6 + rnd() * 1.6;
-    g.beginPath();
-    g.moveTo(x - w / 2, c.height);
-    g.quadraticCurveTo(x + lean * 0.3, c.height - len * 0.5, x + lean, c.height - len);
-    g.quadraticCurveTo(x + lean * 0.3 + w * 0.3, c.height - len * 0.5, x + w / 2, c.height);
-    g.closePath();
-    g.fillStyle = `rgba(22, 12, 14, ${0.85 + rnd() * 0.15})`;
-    g.fill();
+// The eyeball model: centred, iris towards +z. Sized to radius R, its iris
+// shrunk to irisDeg (degrees from the front, the model's is ~27), then turned
+// so the iris looks along aim.
+const MODEL_IRIS = 27;
+function fitEyeball(geo, R, irisDeg, aim) {
+  geo = geo.clone();
+  geo.computeBoundingSphere();
+  const pos = geo.attributes.position;
+  let rMax = 0;
+  for (let k = 0; k < pos.count; k++) rMax = Math.max(rMax, Math.hypot(pos.getX(k), pos.getY(k), pos.getZ(k)));
+  const k0 = irisDeg / MODEL_IRIS;
+  const v = new THREE.Vector3();
+  for (let k = 0; k < pos.count; k++) {
+    v.fromBufferAttribute(pos, k);
+    const r = v.length() / rMax * R;
+    const th = Math.acos(Math.min(1, Math.max(-1, v.z / v.length())));
+    const deg = th * 180 / Math.PI;
+    const th2 = th * (k0 + (1 - k0) * smooth(25, 70, deg));
+    const ph = Math.atan2(v.y, v.x);
+    pos.setXYZ(k, r * Math.sin(th2) * Math.cos(ph), r * Math.sin(th2) * Math.sin(ph), r * Math.cos(th2));
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
+  geo.computeVertexNormals();
+  geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), aim));
+  return geo;
+}
+
+// The lash model: an upper and a lower row for one eye, from x = -0.95 (inner
+// corner) to +0.96 (outer), the upper row above y = 0. For each vertex: how far
+// along the eye (t, 0 inner .. 1 outer), and its offset from the row's roots
+// (up, forward), in the model's units.
+function lashRows(geo) {
+  const pos = geo.attributes.position;
+  let x0 = Infinity, x1 = -Infinity;
+  for (let k = 0; k < pos.count; k++) { x0 = Math.min(x0, pos.getX(k)); x1 = Math.max(x1, pos.getX(k)); }
+  const B = 48;
+  const rows = [true, false].map((upper) => {
+    // The roots: the edge of the row nearest the eye, per slice along it.
+    const rootY = new Float32Array(B).fill(upper ? Infinity : -Infinity), rootZ = new Float32Array(B);
+    const bin = (x) => Math.min(B - 1, Math.floor((x - x0) / (x1 - x0) * B));
+    for (let k = 0; k < pos.count; k++) {
+      const y = pos.getY(k);
+      if ((y > 0) !== upper) continue;
+      const b = bin(pos.getX(k));
+      if (upper ? y < rootY[b] : y > rootY[b]) { rootY[b] = y; rootZ[b] = pos.getZ(k); }
+    }
+    for (let b = 0; b < B; b++) if (!isFinite(rootY[b])) { rootY[b] = rootY[b - 1] ?? 0; rootZ[b] = rootZ[b - 1] ?? 0; }
+    const at = (arr, x) => { const f = Math.min(Math.max((x - x0) / (x1 - x0) * B - 0.5, 0), B - 1.001); const i = Math.floor(f); return lerp(arr[i], arr[i + 1], f - i); };
+    const idx = [], t = [], off = [];
+    for (let k = 0; k < pos.count; k++) {
+      const y = pos.getY(k);
+      if ((y > 0) !== upper) continue;
+      const x = pos.getX(k);
+      idx.push(k);
+      t.push((x - x0) / (x1 - x0));
+      off.push(y - at(rootY, x), pos.getZ(k) - at(rootZ, x));
+    }
+    return { idx, t: Float32Array.from(t), off: Float32Array.from(off) };
+  });
+  return { rows, width: x1 - x0 };
 }
 
 // EYES (from avatar.js) gives the skin's depth around each eye: skinAt(i, x, y).
-export function buildEyes(skinAt) {
+// parts: the loaded eyeball and lash models ({eyeball, lashes}: {geometry, material}).
+export function buildEyes(skinAt, parts) {
   const group = new THREE.Group();
   const loader = new THREE.TextureLoader();
   const masks = [];
-  const lashTex = lashTexture();
+  const lashModel = lashRows(parts.lashes.geometry);
   const eyes = EYEBALLS.map((e, i) => {
     const [cx, cy, cz] = e.center;
     const [x0, y0, x1, y1] = e.box;
@@ -110,19 +147,13 @@ export function buildEyes(skinAt) {
     const pivot = new THREE.Object3D();
     pivot.position.set(cx, cy, cz);
     group.add(pivot);
-    const geo = new THREE.SphereGeometry(e.radius - 0.0002, 64, 48);
-    // Face the densest part of the sphere forwards, then project the eye image
-    // straight onto it from the front.
-    geo.rotateX(Math.PI / 2);
-    const pos = geo.attributes.position, uv = geo.attributes.uv;
-    for (let k = 0; k < pos.count; k++) {
-      uv.setXY(k, (cx + pos.getX(k) - x0) / (x1 - x0), (cy + pos.getY(k) - y0) / (y1 - y0));
-    }
-    const map = loader.load(`models/eyes/eye-${e.name}.jpg`);
-    map.colorSpace = THREE.SRGBColorSpace;
-    map.anisotropy = 4;
+    // Aimed at the painted iris, which is the size of the model's iris at irisDeg.
+    const aim = new THREE.Vector3(e.iris[0] - cx, e.iris[1] - cy, 0);
+    aim.z = Math.sqrt(Math.max(e.radius ** 2 - aim.lengthSq(), 0));
+    const geo = fitEyeball(parts.eyeball.geometry, e.radius - 0.0002, e.irisDeg, aim.normalize());
+    const src = parts.eyeball.material;
     const ball = new THREE.Mesh(geo, new THREE.MeshPhysicalMaterial({
-      map, roughness: 0.5, metalness: 0, clearcoat: 0.5, clearcoatRoughness: 0.15,
+      map: src.map, normalMap: src.normalMap, roughness: 0.35, metalness: 0, clearcoat: 0.6, clearcoatRoughness: 0.1,
       // Only where the bust has cut its painted eye away (stencil 0).
       stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc,
       stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp,
@@ -158,43 +189,84 @@ export function buildEyes(skinAt) {
     lid.frustumCulled = false;
     group.add(lid);
 
-    // Its lashes: a strip along the edge.
-    const fringeGeo = new THREE.BufferGeometry();
-    const fPos = new Float32Array(COLS * 2 * 3);
-    const fUv = new Float32Array(COLS * 2 * 2);
-    for (let c = 0; c < COLS; c++) { fUv.set([c / (COLS - 1), 0, c / (COLS - 1), 1], c * 4); }
-    fringeGeo.setAttribute('position', new THREE.BufferAttribute(fPos, 3));
-    fringeGeo.setAttribute('uv', new THREE.BufferAttribute(fUv, 2));
-    const fIdx = [];
-    for (let c = 0; c < COLS - 1; c++) { const a = c * 2; fIdx.push(a, a + 2, a + 1, a + 2, a + 3, a + 1); }
-    fringeGeo.setIndex(fIdx);
-    const fringe = new THREE.Mesh(fringeGeo, new THREE.MeshBasicMaterial({
-      map: lashTex, color: 0x8a7a7c, transparent: true, alphaTest: 0.04,
-      side: THREE.DoubleSide, depthWrite: false,
-    }));
-    fringe.renderOrder = 3;
-    fringe.frustumCulled = false;
-    group.add(fringe);
+    // Its lashes: the lash model, its own copy per eye (its positions are
+    // rewritten as the lid moves).
+    const lashGeo = parts.lashes.geometry.clone();
+    const lashes = new THREE.Mesh(lashGeo, parts.lashes.material.clone());
+    Object.assign(lashes.material, { side: THREE.DoubleSide, roughness: 0.7, metalness: 0 });
+    lashes.material.color.setHex(0x8f8486);
+    lashes.renderOrder = 3;
+    lashes.frustumCulled = false;
+    group.add(lashes);
 
     // Where the eyeball's surface is at (x, y), with a little gap in front.
     const R = e.radius;
     const ballZ = (x, y) => cz + Math.sqrt(Math.max(R * R - (x - cx) ** 2 - (y - cy) ** 2, 0));
     const prof = (arr, t) => { const f = Math.min(Math.max(t, 0), 1) * (COLS - 1); const k = Math.min(Math.floor(f), COLS - 2); return lerp(arr[k], arr[k + 1], f - k); };
-    return { e, i, pivot, lid, lidGeo, lidPos, lidCol, fringe, fringeGeo, fPos, dir, n, len, ballZ, prof };
+    const E = { e, i, pivot, lid, lidGeo, lidPos, lidCol, lashes, lashGeo, dir, n, len, ballZ, prof, lastB: -1 };
+    placeLowerLashes(E);
+    return E;
   });
 
-  const tmp = new THREE.Vector3();
+  // The edge of the upper lid at t along the eye (0 inner .. 1 outer), shut by b.
+  function lidEdge(E, t, b) {
+    const { e, dir, n, len, ballZ, prof } = E;
+    const top = prof(e.top, t), bot = prof(e.bot, t);
+    const h = lerp(top + 0.0003, bot - 0.0018, b);
+    const x = e.inner[0] + dir[0] * t * len + n[0] * h;
+    const y = e.inner[1] + dir[1] * t * len + n[1] * h;
+    const zb = ballZ(x, y) + 0.0012;
+    const zs = skinAt(E.i, x, y) + 0.0009;
+    return [x, y, lerp(zb, Math.max(zs, zb), smooth(top - 0.0015, top + 0.004, h))];
+  }
+  // Put one lash row along the eye: root(t) gives where its roots are, turn
+  // how far it is turned down (radians) around the line of the eye.
+  // The model's x runs from inner to outer corner of an eye on the right of the
+  // picture; for the other eye it is mirrored.
+  function placeRow(E, row, root, turn) {
+    const p = E.lashGeo.attributes.position.array;
+    const s = E.len / lashModel.width * 1.04;      // the row spans the eye, a touch beyond
+    const ct = Math.cos(turn), st = Math.sin(turn);
+    for (let j = 0; j < row.idx.length; j++) {
+      const k = row.idx[j];
+      const [rx, ry, rz] = root(row.t[j]);
+      const up = row.off[2 * j] * s * 0.9, fwd = row.off[2 * j + 1] * s * 0.9;
+      const u = up * ct - fwd * st, f = up * st + fwd * ct;  // turned around the eye's line
+      p[3 * k] = rx + E.n[0] * u;
+      p[3 * k + 1] = ry + E.n[1] * u;
+      p[3 * k + 2] = rz + f;
+    }
+    E.lashGeo.attributes.position.needsUpdate = true;
+  }
+  function along(t) { return Math.min(1, Math.max(0, (t - 0.02) / 0.96)); }
+  function placeLowerLashes(E) {
+    const { e, dir, n, len, prof } = E;
+    placeRow(E, lashModel.rows[1], (t) => {
+      const tt = along(t);
+      const h = prof(e.bot, tt) - 0.0002;
+      const x = e.inner[0] + dir[0] * tt * len + n[0] * h;
+      const y = e.inner[1] + dir[1] * tt * len + n[1] * h;
+      const c = Math.round(tt * (COLS - 1));
+      return [x, y, e.rim[c][0] + 0.0004];
+    }, 0);
+  }
+  function placeUpperLashes(E, b) {
+    // Up and forward while open; turned down and forward once shut.
+    placeRow(E, lashModel.rows[0], (t) => lidEdge(E, along(t), b), -1.9 * smooth(0, 1, b));
+    E.lashGeo.computeVertexNormals();
+  }
+
   // blinks: how shut each lid is, 0..1 (or one number for both). gaze: (yaw, pitch) in radians.
   function update(blinks, gaze) {
     for (const E of eyes) {
       const b = Array.isArray(blinks) ? blinks[E.i] : blinks;
       E.pivot.rotation.set(-gaze.y, gaze.x, 0);
+      if (Math.abs(b - E.lastB) > 1e-4) { placeUpperLashes(E, b); E.lastB = b; }
       const show = b > 0.004;
-      E.lid.visible = E.fringe.visible = show;
+      E.lid.visible = show;
       if (!show) continue;
       E.lid.material.opacity = smooth(0, 0.12, b);
-      E.fringe.material.opacity = smooth(0.02, 0.25, b);
-      const { e, dir, n, len, ballZ, prof, lidPos, lidCol, fPos } = E;
+      const { e, dir, n, len, ballZ, prof, lidPos, lidCol } = E;
       for (let c = 0; c < COLS; c++) {
         const t = c / (COLS - 1);
         const top = e.top[c], bot = e.bot[c];
@@ -230,26 +302,11 @@ export function buildEyes(skinAt) {
           const col = [0, 1, 2].map((j) => lerp(lerp(lerp(SKIN[j], ROSE[j], rose), CREASE[j], crease), LINE[j], line));
           const alpha = 1 - smooth(lidTop - 0.0018, lidTop + 0.0016, h);
           lidCol.set([...col, alpha * smooth(0, 0.04, bump)], k * 4);
-          if (r === 0) {
-            // Lashes: up and forward while open, down and forward once shut,
-            // longest at the outer corner, fanning outwards.
-            const L = (0.0022 + 0.0035 * bump + 0.004 * smooth(0.6, 1.0, t)) * smooth(0, 0.08, t) ;
-            const phi = lerp(0.9, -1.15, smooth(0.0, 1.0, b));
-            const out = (t - 0.4) * 0.5;
-            tmp.set(
-              n[0] * Math.sin(phi) + dir[0] * out,
-              n[1] * Math.sin(phi) + dir[1] * out,
-              Math.cos(phi),
-            ).normalize().multiplyScalar(L);
-            fPos.set([x, y, z - 0.0003, x + tmp.x, y + tmp.y, z - 0.0003 + tmp.z], c * 6);
-          }
         }
       }
       E.lidGeo.attributes.position.needsUpdate = true;
       E.lidGeo.attributes.color.needsUpdate = true;
       E.lidGeo.computeVertexNormals();
-      E.fringeGeo.attributes.position.needsUpdate = true;
-      E.fringeGeo.computeVertexNormals();
     }
   }
   return { group, update, masks };

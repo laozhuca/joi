@@ -78,4 +78,4 @@ def run(name, meshy=True):
     print(name,'max mm',np.round(1000*np.abs(D).max(0),1),'rig',{k:round(v,4) for k,v in rig.items()})
     np.save(f'delta-{name}.npy',D.astype(np.float32)); json.dump(rig,open(f'rig-{name}.json','w'))
 if __name__=='__main__':
-    for n in sys.argv[1:]: run(n, meshy=n not in ('ah','ee','fv'))
+    for n in sys.argv[1:]: run(n)

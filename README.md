@@ -11,6 +11,9 @@ Talk to Joi with your voice, hear her answer, and watch her talk back.
 - She can smile, grin, laugh, look surprised, pout, say "ooh" and wink, with cues such as `[laugh]` or `[pout]`.
 - Each expression's face was made from a portrait of it (Gemini, `art/expressions`) and a 3D model of that portrait (Meshy).
 - The pipeline transfers each face onto her bust as a smooth change of shape (`models/expressions.bin`, see `scripts/expressions`).
+- "ah", "ee" and "f" are speech shapes, so they follow her lip sync.
+- Her eyeballs, eyelashes and teeth are separate Meshy models (`models/parts`). The eyes turn and the lids close over them without stretching the face. The bust's own lashes are folded into the lid edge.
+- `art/expressions/meshy-color-models.jpg` shows the coloured Meshy model of each expression.
 - **Lip sync** — Kokoro's own timing of every sound it speaks drives her mouth. The 8-bit Kokoro model is served from this site (`public/models/kokoro`) with one change: its internal per-sound durations are exposed as an extra output, so each IPA sound's start and end are exact (25 ms steps). `public/lipsync.js` maps the sounds to mouth shapes (open, wide, round, pressed for m/b/p, lip-under-teeth for f/v...) and blends between them. The shader parts her lips along her measured lip line, which is curved and tilted with her face, and moves the jaw; through the opening you see teeth, tongue and the back of the mouth (`public/mouth.js`). Without timing (ElevenLabs, or the GPU model) the mouth follows loudness.
 
 ![Joi](public/models/joi-bust.png)
@@ -78,8 +81,8 @@ public/app.js             speech recognition, reply server / browser model, sent
 public/model.js           in-browser fallback model (SmolLM2)
 public/voice.js           in-browser Kokoro voice (worker), with sound timings
 public/lipsync.js         IPA sounds -> mouth shapes over time
-public/mouth.js           teeth, tongue and the inside of the mouth
-public/eyes.js            eyeballs and eyelids (images in public/models/eyes)
+public/mouth.js           teeth (a Meshy denture, models/parts/teeth.glb), tongue and the inside of the mouth
+public/eyes.js            eyeballs and eyelashes (Meshy models in models/parts) and eyelids
 public/models/kokoro/     Kokoro-82M (8-bit) with a durations output
 public/avatar.js          three.js scene, Meshy avatar, talking animation
 scripts/generate-avatar.mjs  Meshy pipeline
