@@ -4,9 +4,9 @@
 //   - the head turns, nods and tilts around a pivot in the neck; the neck
 //     blends smoothly into the still shoulders
 //   - the lips and jaw take the shape of each sound Joi says (see lipsync.js):
-//     the lips part along her own lip line, which is curved and tilted with her
-//     face, and the opening between them is shaded as the inside of the mouth
-//     and shows the inside of her mouth behind it, with teeth (mouth.js)
+//     the head model has its mouth wide open, with teeth and tongue; a closing
+//     shape (models/mouth.bin) shuts it, and the jaw opens by closing it less.
+//     Smiling wide, rounding and pressing the lips are added on top.
 //   - she blinks: eyelids slide down over her painted eyes
 //   - her cat ears twitch now and then, and perk up while she listens
 // The landmark positions below were measured on this model; a different model
@@ -15,7 +15,6 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SHAPES, shapeAt, emptyShape } from './lipsync.js';
-import { buildMouth } from './mouth.js?v=12';
 import { buildEyes, EYEBALLS } from './eyes.js?v=12';
 
 const HEIGHT = 0.8;          // bust height after scaling, in metres
@@ -26,20 +25,20 @@ const MARKS = {              // fractions of the height, measured from the top
   pivot: 0.585,              // the head turns around this point in the neck
 };
 
-// The mouth, measured in the baked model space (metres, y up from the base of
-// the bust) on an orthographic close-up with the head still. Her face is turned
-// slightly, so the mouth is tilted: the right corner (on screen) is lower.
+// The mouth when closed, measured on the head with its closing shape
+// (scripts/rebuild/measure_mouth.py): metres, y up from the base of the bust.
 // Along the mouth, s runs from -1 at the left corner to +1 at the right corner.
 const MOUTH = {
-  center: [0.00105, 0.4454],  // midpoint between the corners
-  angle: -0.0782,             // tilt of the corner-to-corner line, radians
-  halfWidth: 0.03935,         // half the distance between the corners
+  center: [0.00437, 0.43905], // midpoint between the corners
+  angle: 0.009,               // tilt of the corner-to-corner line, radians
+  halfWidth: 0.03676,         // half the distance between the corners
   // Height of the line between the lips above the corner-to-corner line, as a
-  // polynomial in s (highest power first): it rises ~4.5 mm in the middle.
-  line: [0.006589, -0.002125, -0.011925, 0.001875, 0.004528],
+  // polynomial in s (highest power first).
+  line: [-0.001056, -0.000584, -0.002777, 0.000526, 0.003303],
   // Depth of the front of the lips along the line, a polynomial in s.
-  depth: [-0.018428, -0.001468, 0.145121],
-  chin: 0.055,                // the jaw moves down to this far below the lip line
+  depth: [-0.015688, -0.00351, 0.149495],
+  // How far apart the lips are with the model's mouth fully open.
+  gap: 0.037,
 };
 const glsl = (n) => n.toFixed(6);
 const vec2 = ([x, y]) => `vec2(${glsl(x)}, ${glsl(y)})`;
@@ -63,7 +62,7 @@ const GESTURES = { nod: 0.9, shake: 1.05, tilt: 1.7, wink: 0.6, eyeroll: 1.5, sh
 // Facial expressions, each a shape of her face (models/expressions.bin, made
 // from expression portraits and 3D models of them, see art/expressions). The
 // open-mouthed ones also open the mouth through the lip-sync rig (amounts as in
-// lipsync.js), which draws the teeth and the inside of the mouth.
+// lipsync.js).
 const EXPRESSIONS = ['smile', 'wink', 'grin', 'laugh', 'surprise', 'pout', 'oh', 'ah', 'ee', 'fv'];
 // The last three are mouth shapes of speech: their faces follow the lip sync
 // (how far the jaw drops, how wide the lips are, the lower lip under the teeth).
@@ -204,21 +203,22 @@ export class Avatar {
     // Her head (a bald Meshy model of her, mouth open) and her hair with the cat
     // ears (cut from the first, long-haired model) are separate models, both
     // already in this space: metres, y up from the base of the bust, z towards
-    // the viewer. The face parts (eyeball, lashes, teeth) are Meshy models too.
+    // the viewer. The face parts (eyeball, lashes) are Meshy models too.
     const dir = url.replace(/joi-head\.glb.*$/, '');
     const glb = (u) => new GLTFLoader().loadAsync(u).then((g) => {
       let mesh; g.scene.traverse((o) => { if (o.isMesh && !mesh) mesh = o; });
       return mesh;
     });
-    const partsP = Promise.all(['eyeball', 'lashes', 'teeth'].map((n) => glb(`${dir}parts/${n}.glb?v=1`)
+    const partsP = Promise.all(['eyeball', 'lashes'].map((n) => glb(`${dir}parts/${n}.glb?v=1`)
       .then((m) => [n, { geometry: m.geometry, material: m.material }]))).then(Object.fromEntries);
     const hairP = glb(`${dir}joi-hair.glb?v=12`);
     const exprP = fetch(`${dir}expressions.bin?v=12`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
+    const mouthP = fetch(`${dir}mouth.bin?v=12`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
     const head = await new GLTFLoader().loadAsync(url, (e) => e.total && onProgress(e.loaded / e.total)).then((g) => {
       let mesh; g.scene.traverse((o) => { if (o.isMesh && !mesh) mesh = o; });
       return mesh;
     });
-    const [hair, parts, expressions] = await Promise.all([hairP, partsP, exprP]);
+    const [hair, parts, expressions, mouth] = await Promise.all([hairP, partsP, exprP, mouthP]);
 
     this.model = new THREE.Group();
     for (const [m, face] of [[head, true], [hair, false]]) {
@@ -232,6 +232,7 @@ export class Avatar {
       this.model.add(m);
     }
     this.head = head; this.hair = hair;
+    this.addMouth(head.geometry, mouth);
     this.addExpressions(head.geometry, expressions);
     this.scene.add(this.model);
     this.model.updateMatrixWorld(true);
@@ -241,12 +242,6 @@ export class Avatar {
     const lipsZ = MOUTH.depth.at(-1);
     this.pivot = new THREE.Vector3(0, this.marks.pivot, lipsZ - 0.155);
     this.uniforms.uNeck.value.set(this.marks.neckBottom, this.marks.neckTop);
-
-    // Teeth, tongue and the back of the mouth, carried by the head.
-    this.inside = buildMouth(MOUTH, parts.teeth);
-    this.inside.group.matrixAutoUpdate = false;
-    this.model.add(this.inside.group);
-    this.inside.group.visible = false;   // TODO: the head has its own mouth inside
 
     // Eyeballs and eyelids, also carried by the head.
     this.eyes = buildEyes(parts);
@@ -292,13 +287,14 @@ export class Avatar {
     const common = `
       uniform vec4 uMouth;   // jaw, lift, wide, round
       uniform vec2 uMouth2;  // press, fv
-      varying vec3 vMouth;   // s along the mouth, height above the lip line after moving, weight
+      varying vec3 vMouth;   // s along the mouth, height above the lip line, weight
+      varying float vInside; // inside the mouth, and how dark it is there (0..1)
       varying vec3 vRest;    // the point before any movement
-      // How open the lips may be at s: most in the middle, nothing at the corners.
+      // How far the lips move at s: most in the middle, nothing at the corners.
       float lens(float s) { return pow(max(1.0 - s * s, 0.0), 0.6); }
-      // The upper and lower edges of the opening, measured from the lip line.
-      float upperEdge(float s) { return (uMouth.y + 0.12 * uMouth.x) * lens(s); }
-      float lowerEdge(float s) { return -(uMouth.x - 0.0035 * uMouth2.y) * lens(s); }
+      // How open the mouth is, 0 shut .. 1 as wide as the model's: the lips part
+      // by the jaw's drop and the upper lip's lift (lipsync.js).
+      float openness() { return clamp((uMouth.x * 1.12 + uMouth.y) / ${glsl(MOUTH.gap)}, 0.0, 1.0); }
       uniform vec2 uBlink;   // each eye: 0 open .. 1 shut
       // How high the lid edge rises at t (0 inner corner .. 1 outer corner).
       float lidBump(float t) { return pow(sin(3.14159 * clamp((t + 0.06) / 1.12, 0.0, 1.0)), 0.6); }`;
@@ -331,7 +327,7 @@ export class Avatar {
           uniform mat4 uEarL, uEarR;
           uniform vec2 uShrug;   // how far each shoulder is raised
           uniform float uExp[${EXPRESSIONS.length}];
-          ${face ? EXPRESSIONS.map((n, i) => `attribute vec3 aExp${i};`).join(' ') : ''}
+          ${face ? EXPRESSIONS.map((n, i) => `attribute vec3 aExp${i};`).join(' ') + ' attribute vec3 aClose; attribute float aInside; attribute vec3 aCloseN;' : ''}
           #ifdef USE_MAP
             uniform sampler2D map;
           #endif
@@ -347,6 +343,7 @@ export class Avatar {
           }
           ${EARS.map((e, i) => `float ear${i}(vec3 p) { return earWeight(p, ${vec3(e.base)}, ${vec3(e.tip)}); }`).join('\n')}`)
         .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+          ${face ? 'objectNormal = normalize(mix(objectNormal, aCloseN, 1.0 - openness()));' : ''}
           objectNormal = mix(objectNormal, mat3(uEarL) * objectNormal, ear0(position));
           objectNormal = mix(objectNormal, mat3(uEarR) * objectNormal, ear1(position));
           objectNormal = normalize(mix(objectNormal, mat3(uHead) * objectNormal, headWeight(position)));`)
@@ -366,54 +363,58 @@ export class Avatar {
             p = mix(p, (uEarL * vec4(p, 1.0)).xyz, ear0(position));
             p = mix(p, (uEarR * vec4(p, 1.0)).xyz, ear1(position));
             ${face ? `
-            // Mouth coordinates: s along the corner-to-corner line, v across it.
+            // The model's mouth is wide open: it closes by its closing shape,
+            // less as the jaw drops.
+            float open = openness();
+            p += aClose * (1.0 - open);
+            // Inside the mouth it is dark once the lips draw together.
+            vInside = aInside * (1.0 - smoothstep(0.0, 0.45, open));
+            // Mouth coordinates (of the closed mouth): s along the
+            // corner-to-corner line, vr across it from the line between the lips.
+            vec3 q = vRest + aClose;
             vec2 du = vec2(${ux}, ${uy});
             vec2 dv = vec2(-du.y, du.x);
-            vec2 d = p.xy - vec2(${cx}, ${cy});
+            vec2 d = q.xy - vec2(${cx}, ${cy});
             float s = dot(d, du) / ${glsl(MOUTH.halfWidth)};
             float sc = clamp(s, -1.0, 1.0);
             float vr = dot(d, dv) - (${poly(MOUTH.line, 'sc')});   // above (+) or below (-) the lip line
             float sz = clamp(s, -1.4, 1.4);
             float front = ${poly(MOUTH.depth, 'sz')};
             // Only the skin at the front of the face around the mouth moves.
-            float w = smoothstep(front - 0.05, front - 0.028, p.z)
+            float w = smoothstep(front - 0.05, front - 0.028, q.z)
                     * (1.0 - smoothstep(0.03, 0.05, vr))
+                    * (1.0 - smoothstep(0.03, 0.05, -vr))
                     * (1.0 - smoothstep(2.0, 2.8, abs(s)));
-            float jaw = uMouth.x, wide = uMouth.z, rnd = uMouth.w;
+            float wide = uMouth.z, rnd = uMouth.w;
             float press = uMouth2.x, fv = uMouth2.y;
             float L = lens(s);
             float above = step(0.0, vr);
-            // The upper lip lifts as one piece and fades out under the nose.
-            float up = upperEdge(s) * (1.0 - smoothstep(0.004, 0.024, vr));
-            // The jaw carries the lower lip and chin down; at the corners and
-            // beyond, the skin stretches smoothly instead of splitting.
-            float jawSpan = (1.0 - smoothstep(1.2, 2.3, abs(s))) * (1.0 - smoothstep(${glsl(MOUTH.chin)}, ${glsl(MOUTH.chin + 0.035)}, -vr));
-            float down = jaw * jawSpan * (L + (1.0 - L) * smoothstep(0.0, 0.014, -vr));
             // f/v: the lower lip rises and tucks back under the upper teeth.
-            float lowerLip = 1.0 - smoothstep(0.012, 0.022, -vr);
-            down -= fv * 0.0035 * L * lowerLip;
-            float dz = -fv * 0.0045 * lowerLip * L * (1.0 - above);
+            float lowerLip = (1.0 - above) * (1.0 - smoothstep(0.012, 0.022, -vr));
+            float dvv = fv * 0.0022 * L * lowerLip;
+            float dz = -fv * 0.0025 * lowerLip * L;
             // m/b/p: the lips press together and roll in a little.
             dz -= press * 0.0016 * exp(-pow(vr / 0.007, 2.0)) * L;
             // Wide pulls the corners out and up a touch; round draws them in
             // and pushes the lips forward.
             float band = exp(-pow(vr / 0.02, 2.0));
             float along = (wide * 0.085 - rnd * 0.24) * ${glsl(MOUTH.halfWidth)} * s * (1.0 - smoothstep(1.0, 2.0, abs(s))) * band;
-            float lift2 = wide * 0.0012 * s * s * (1.0 - smoothstep(1.0, 1.8, abs(s))) * band;
+            dvv += wide * 0.0012 * s * s * (1.0 - smoothstep(1.0, 1.8, abs(s))) * band;
             dz += rnd * 0.0065 * (1.0 - smoothstep(0.4, 1.4, abs(s))) * band;
-            float dvv = mix(-down, up, above) + lift2;
             p.xy += w * (du * along + dv * dvv);
             p.z += w * dz;
-            vMouth = vec3(s, vr + mix(-down, up, above), w);
+            vMouth = vec3(s, vr, w);
             // Facial expressions.
             ${EXPRESSIONS.map((n, i) => `p += uExp[${i}] * aExp${i};`).join(' ')}
-            ` : 'vMouth = vec3(9.0, 0.0, 0.0);'}
+            ` : 'vMouth = vec3(9.0, 0.0, 0.0); vInside = 0.0;'}
             transformed = mix(p, (uHead * vec4(p, 1.0)).xyz, headWeight(position));
           }`);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <dithering_fragment>', `#include <dithering_fragment>
           // Seen through the open mouth, the inside of her cheeks and lips is dark.
-          if (!gl_FrontFacing && abs(vMouth.x) < 3.0 && vMouth.y > -0.08 && vMouth.y < 0.04) gl_FragColor.rgb = vec3(0.045, 0.012, 0.016);`)
+          if (!gl_FrontFacing && abs(vMouth.x) < 3.0 && vMouth.y > -0.08 && vMouth.y < 0.04) gl_FragColor.rgb = vec3(0.045, 0.012, 0.016);
+          // and nothing in there catches the light (no sheen from the room).
+          gl_FragColor.rgb *= 1.0 - 0.85 * mouthInside;`)
         .replace('#include <common>', `#include <common>
           ${common}
           float mouthInside = 0.0;
@@ -424,17 +425,12 @@ export class Avatar {
 ${behindEyes}
           }` : `#include <map_fragment>
           {
-            // Between the parted lips: cut the skin away so the teeth and the
-            // inside of the mouth behind it show, with a dark rim at the lip edge.
-            float s = vMouth.x, v = vMouth.y;
-            float top = upperEdge(s), bottom = lowerEdge(s);
-            float gap = top - bottom;
-            if (gap > 0.0003 && abs(s) < 1.0 && vMouth.z > 0.01) {
-              float m = min(0.0006, gap * 0.3);
-              mouthInside = smoothstep(bottom, bottom + m, v) * (1.0 - smoothstep(top - m, top, v)) * vMouth.z;
-              if (mouthInside > 0.6) discard;
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.012, 0.016), mouthInside / 0.6);
-            }
+            // Inside the mouth: darker as the lips draw together.
+            // Once the lips part, the teeth (bright) stay lit; the rest goes dark.
+            float teeth = smoothstep(0.45, 0.65, min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)))
+                        * smoothstep(0.0, 0.1, 1.0 - vInside);
+            mouthInside = vInside * (1.0 - 0.9 * teeth);
+            diffuseColor.rgb *= 1.0 - 0.9 * mouthInside;
           }
           {
             // The painted eyes are cut away where the eyeballs (eyes.js) show
@@ -537,6 +533,35 @@ ${behindEyes}
     }
     // Saccades are quick: most of the way in ~40 ms.
     return g.now.lerp(g.goal, 0.35);
+  }
+
+  // The closing shape (models/mouth.bin): for the vertices it moves, (dx, dy, dz)
+  // in hundredths of a millimetre, which of them are inside the mouth, and
+  // their normals once closed.
+  addMouth(geometry, buf) {
+    const n = geometry.attributes.position.count;
+    const close = new Float32Array(n * 3), inside = new Float32Array(n);
+    const closeN = Float32Array.from(geometry.attributes.normal.array);
+    try {
+      if (!buf) throw new Error('models/mouth.bin did not load');
+      const len = new DataView(buf).getUint32(0, true);
+      const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len)));
+      if (head.vertices !== n) throw new Error(`made for ${head.vertices} vertices, the head has ${n}`);
+      const idx = new Uint32Array(buf, 4 + len, head.count);
+      const d = new Int16Array(buf, 4 + len + head.count * 4, head.count * 3);
+      const ins = new Uint8Array(buf, 4 + len + head.count * 10, head.count);
+      const nrm = new Int8Array(buf, 4 + len + head.count * 11, head.count * 3);
+      for (let j = 0; j < head.count; j++) {
+        for (let c = 0; c < 3; c++) {
+          close[idx[j] * 3 + c] = d[j * 3 + c] * head.unit;
+          closeN[idx[j] * 3 + c] = nrm[j * 3 + c] / 127;
+        }
+        inside[idx[j]] = ins[j];
+      }
+    } catch (e) { console.warn('Her mouth stays open:', e.message); }
+    geometry.setAttribute('aClose', new THREE.BufferAttribute(close, 3));
+    geometry.setAttribute('aInside', new THREE.BufferAttribute(inside, 1));
+    geometry.setAttribute('aCloseN', new THREE.BufferAttribute(closeN, 3));
   }
 
   // The expressions' shapes: for the vertices they move, a (dx, dy, dz) per
@@ -652,9 +677,6 @@ ${behindEyes}
       const sh = this.shape;
       this.uniforms.uMouth.value.set(sh.jaw, sh.lift, sh.wide, sh.round);
       this.uniforms.uMouth2.value.set(sh.press, sh.fv);
-      this.inside.group.matrix.copy(m);
-      this.inside.group.matrixWorldNeedsUpdate = true;
-      this.inside.setJaw(sh.jaw);
 
       const blink = this.blinkAt(t);
       const lids = [Math.max(blink, gs.wink[0]), Math.max(blink, gs.wink[1])];
