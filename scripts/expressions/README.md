@@ -26,13 +26,36 @@ scripts read and write their intermediate files there.
    bust's front view onto the source portrait.
 6. `pack.py` writes the displacements to `public/models/expressions.bin`.
 
-## On the bald head (v12)
+## On the bald head (v14)
 
-`to_new_head.py` carries the displacements above (made for the old bust) over to
-the new head `public/models/joi-head.glb`. Both are in the same avatar space.
-Each new vertex is matched in its closed-mouth shape (`models/mouth.bin`) and
-takes a blend of the nearest old vertices' displacements. The matching is
-mostly in the front view, because the two surfaces differ by a few mm in
-depth. Two further rules:
-- the lips move alike at the line between them, so a smile doesn't part them;
-- the inside of the mouth follows the nearest lip, less the further back it is.
+`build_head.py` builds the expressions on the new head
+(`public/models/joi-head.glb`) straight from the portraits' landmarks
+(`lm-*.npy` from `lm.py`; `lmmap.py` maps them onto the head, which fits the
+portrait to about 1 mm on the nose and eye corners). It replaces the old
+bust's displacements, which were capped at 9 mm and left the eyes out. The
+head's landmarks (`lm-head.npy`), its closing shape and the inside of its
+mouth (`scripts/rebuild/mouth`) are inputs.
+
+- Across the face the landmarks' movement in the picture's plane is spread
+  with a thin-plate spline and fades out over 12 mm past the face's outline.
+- Depth: the skin slides along the head's own surface (the slope of its front,
+  smoothed), and bulges out where it bunches up, as soft tissue keeps its
+  volume (6 mm of tissue, less round the eyes). Every layer at a spot moves
+  alike, so folds behind the skin never poke through.
+- Eyes: the upper lids and eye corners stay; the lower lids rise (1.5 times
+  the landmarks', which undersell the pictures' squint) and the upper lids
+  come down through the blink rig, by `EXPRESSION_LIDS` in `avatar.js`.
+- Open mouths: the line between the lips takes the picture's shape; how far
+  they part goes to the lip-sync rig (jaw and upper lip, capped at speech's
+  range), and below the lips the jaw is left to the rig too. Drawn-in corners
+  (oh, pout, surprise) go to the rig's rounding, which also pushes the lips
+  forward. Those amounts are `EXPRESSION_MOUTH` in `avatar.js`.
+- The inside of the mouth moves with the lips, less the deeper it is (the
+  teeth stay), all of it at the corners. Wherever a triangle would still turn
+  over, the movement round it is evened out until none does.
+
+`compare.py` renders each expression next to its portrait (needs the dev
+server and a Playwright face-render script).
+
+The Meshy models (step 2) are not used here: separately generated, they
+differ in head tilt and proportions by more than the expressions move.

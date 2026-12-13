@@ -60,17 +60,28 @@ const GESTURES = { nod: 0.9, shake: 1.05, tilt: 1.7, wink: 0.6, eyeroll: 1.5, sh
   smile: 2.6, grin: 2.2, laugh: 2.1, surprise: 1.7, pout: 1.7, ooh: 1.3 };
 
 // Facial expressions, each a shape of her face (models/expressions.bin, made
-// from expression portraits and 3D models of them, see art/expressions). The
-// open-mouthed ones also open the mouth through the lip-sync rig (amounts as in
-// lipsync.js).
+// from the face landmarks of expression portraits, see art/expressions and
+// scripts/expressions). The open-mouthed and puckered ones also open or round
+// the mouth through the lip-sync rig (amounts as in lipsync.js).
 const EXPRESSIONS = ['smile', 'wink', 'grin', 'laugh', 'surprise', 'pout', 'oh', 'ah', 'ee', 'fv'];
 // The last three are mouth shapes of speech: their faces follow the lip sync
 // (how far the jaw drops, how wide the lips are, the lower lip under the teeth).
 const SPEECH_FACES = { ah: (sh) => Math.min(1, sh.jaw / 0.0115), ee: (sh) => sh.wide, fv: (sh) => sh.fv };
 const EXPRESSION_MOUTH = {
-  grin: { jaw: 0.004, lift: 0.0035, wide: 0.6 },
-  laugh: { jaw: 0.011, lift: 0.004, wide: 0.55 },
-  surprise: { jaw: 0.011, round: 0.55 },
+  grin: { jaw: 0.0061, lift: 0.0045 },
+  laugh: { jaw: 0.0115, lift: 0.0045 },
+  surprise: { jaw: 0.0115, round: 0.74 },
+  pout: { round: 0.56 },
+  oh: { round: 1 },
+};
+// How far each expression lowers each upper lid (0 open .. 1 shut), as in its
+// portrait: smiling eyes squint (the lower lids rise in the face's shape).
+// The wink's own eye is shut by the wink gesture.
+const EXPRESSION_LIDS = {
+  smile: [0.11, 0.13],
+  wink: [0.26, 0],
+  grin: [0.23, 0.29],
+  laugh: [0.34, 0.38],
 };
 const GESTURE_MOVES = {
   // Two nods.
@@ -217,7 +228,7 @@ export class Avatar {
       t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return t;
     }).catch(() => null);
     const hairP = glb(`${dir}joi-hair.glb?v=12`);
-    const exprP = fetch(`${dir}expressions.bin?v=13`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
+    const exprP = fetch(`${dir}expressions.bin?v=14`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
     const mouthP = fetch(`${dir}mouth.bin?v=13`).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
     const head = await new GLTFLoader().loadAsync(url, (e) => e.total && onProgress(e.loaded / e.total)).then((g) => {
       let mesh; g.scene.traverse((o) => { if (o.isMesh && !mesh) mesh = o; });
@@ -685,7 +696,8 @@ ${behindEyes}
       this.uniforms.uMouth2.value.set(sh.press, sh.fv);
 
       const blink = this.blinkAt(t);
-      const lids = [Math.max(blink, gs.wink[0]), Math.max(blink, gs.wink[1])];
+      const squint = [0, 1].map((i) => EXPRESSIONS.reduce((a, n, k) => a + (EXPRESSION_LIDS[n]?.[i] ?? 0) * ew[k], 0));
+      const lids = [0, 1].map((i) => Math.min(1, Math.max(blink, gs.wink[i], squint[i])));
       this.uniforms.uBlink.value.set(...lids);
       this.uniforms.uShrug.value.set(...gs.shrug);
       this.twitchEars(t, m);
