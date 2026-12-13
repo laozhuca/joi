@@ -7,7 +7,6 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 // In the order of the labels in segments.bin.
 const SEGMENTS = [
-  { name: 'Rest of the head', color: '#9a9aa6' },
   { name: 'Eyeballs', color: '#4aa8ff' },
   { name: 'Eyelids and lashes', color: '#b36bff' },
   { name: 'Teeth', color: '#ffffff' },
@@ -17,7 +16,14 @@ const SEGMENTS = [
   { name: 'Around the mouth', color: '#2ec4b6' },
   { name: 'Nose', color: '#ffd166' },
   { name: 'Forehead', color: '#06d6a0' },
-  { name: 'Temples', color: '#ef476f' },
+  { name: 'Temples', color: '#00bbf9' },
+  { name: 'Cheeks', color: '#ff8fab' },
+  { name: 'Chin', color: '#8ac926' },
+  { name: 'Ears', color: '#c77dff' },
+  { name: 'Head', color: '#8d99ae' },
+  { name: 'Neck', color: '#e9c46a' },
+  { name: 'Shirt and shoulders', color: '#d8dde6' },
+  { name: 'Jaw', color: '#bc6c25' },
 ];
 
 const canvas = document.getElementById('view');
@@ -93,7 +99,7 @@ document.getElementById('none').onclick = () => { boxes.forEach((b) => { b.check
 function apply() {
   meshes.forEach((mesh, k) => {
     const on = boxes[k].checked;
-    const faint = !on && k === 0 && ghost.checked;
+    const faint = !on && ghost.checked;
     mesh.visible = on || faint;
     const mat = tint.checked ? mesh.userData.tinted : mesh.userData.textured;
     mat.wireframe = wire.checked;
