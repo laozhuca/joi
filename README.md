@@ -7,9 +7,9 @@ Talk to Joi with your voice, hear her answer, and watch her talk back.
 - **Voice in** — browser speech recognition (Web Speech API). Tap the mic or press <kbd>Space</kbd>. Hands-free mode starts listening again after Joi finishes.
 - **Brain** — DeepSeek V4 Flash through OpenRouter, called by Joi's own reply server (`server/joi.py`), which holds the key, so visitors need none. When that server can't be reached, a small model (SmolLM2) runs in the visitor's browser instead. This is the same setup as [Navigator](https://github.com/laozhuca/navigator).
 - **Voice out** — [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M)'s "Heart" voice (warm, American), a natural-sounding open voice model that runs in the visitor's browser (`public/voice.js`). A loading bar covers the page while the avatar and the voice model download (about 110 MB the first time, then cached). There is no robotic fallback: replies that aren't in English, or any reply if the voice fails to load, are shown as text only. On the local server, ElevenLabs takes over when `ELEVENLABS_API_KEY` is set. Add `?gpu` to the page address to run Kokoro on the graphics card (WebGPU): much faster, but a ~330 MB first download.
-- **Avatar** — a 3D girl generated, textured, rigged and animated with **Meshy AI**, rendered with three.js. While Joi talks, her mouth opens with the voice level, and her head nods and tilts. A Meshy idle animation runs underneath, and her head keeps turning back to face you.
+- **Avatar** — a head-and-shoulders 3D bust made with **Meshy AI** image-to-3D from a concept image, rendered with three.js. The bust has no skeleton, so a vertex shader turns, nods and tilts her head around a pivot in the neck, and drops her chin while a mouth opening appears between her lips, following the loudness of her voice.
 
-![Joi](public/models/avatar.png)
+![Joi](public/models/joi-bust.png)
 
 ## Run it
 
@@ -49,28 +49,20 @@ The first run asks for an OpenRouter key and stores it in Secret Manager as `JOI
 
 ## The avatar (Meshy AI)
 
-The repo already includes a generated avatar in `public/models/`:
-
 | File | What it is |
 |---|---|
-| `avatar.glb` | Meshy text-to-3D model (preview → PBR refine), auto-rigged by Meshy |
-| `anim-idle.glb` | Meshy animation-library idle clip for that rig |
-| `avatar.png` | Thumbnail |
-| `avatar.json` | Meshy task IDs and the prompt that made her |
+| `joi-source.png` | The concept image |
+| `joi-bust.glb` | Meshy image-to-3D model of it (textured, PBR) |
+| `joi-bust.png` | Meshy's thumbnail |
+| `joi-bust.json` | The Meshy task ID |
 
-To create a new character, run:
+To make her again, or from a new image (about 30 Meshy credits):
 
 ```bash
-MESHY_API_KEY=... npm run avatar
-# or change her look:
-AVATAR_PROMPT="a cheerful girl with long red hair, denim jacket, A-pose" npm run avatar
-# add more animation-library clips (name:action_id):
-AVATAR_ANIMATIONS="idle:0,wave:<id>" npm run avatar
+MESHY_API_KEY=... npm run avatar -- path/to/image.png
 ```
 
-The script runs `text-to-3d` preview → refine → `rigging` → `animations` and downloads the GLBs. Generating the included avatar cost about 38 Meshy credits. You can resume a partial run with `--preview <id>`, `--refine <id>` or `--rig <id>`.
-
-**Lip sync.** Meshy rigs are body skeletons and have no facial blendshapes. Joi's mouth is a small mesh that the app places on her lips (it finds them with a raycast) and attaches to the head bone. With ElevenLabs, the mouth follows the real audio loudness. With browser speech, it follows simulated syllables built from word-boundary events.
+A new model needs its face landmarks measured again: the eyes, lips, chin and neck heights in `MARKS` at the top of `public/avatar.js`.
 
 ## Project layout
 

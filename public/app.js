@@ -9,13 +9,13 @@ let state = 'idle';
 const avatar = new Avatar($('avatar'));
 window.joi = { avatar };
 // ---------------------------------------------------------------- loading bar
-// The avatar (~20 MB) and Joi's voice model (~90 MB) both download before she
+// The avatar (~12 MB) and Joi's voice model (~90 MB) both download before she
 // can talk; the bar weighs each by its size.
 const loadState = { avatar: 0, voice: 0, avatarDone: false, voiceDone: false };
 function showLoad() {
   if (!$('loader')) return;
   const { avatar: a, voice: v } = loadState;
-  const pct = Math.round((a * 0.18 + v * 0.82) * 100);
+  const pct = Math.round((a * 0.12 + v * 0.88) * 100);
   $('loadbar').style.width = `${pct}%`;
   $('loader').setAttribute('aria-valuenow', pct);
   $('loadtext').textContent = !loadState.avatarDone ? `Loading Joi… ${pct}%`
@@ -23,7 +23,7 @@ function showLoad() {
   if (loadState.avatarDone && loadState.voiceDone) {
     $('loadbar').style.width = '100%';
     $('loader').classList.add('done');
-    setTimeout(() => $('loader').remove(), 700);
+    setTimeout(() => $('loader')?.remove(), 700);
   }
 }
 avatar.load(undefined, (f) => { loadState.avatar = f; showLoad(); })

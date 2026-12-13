@@ -1,70 +1,30 @@
 #!/usr/bin/env node
-// Generates Joi's 3D avatar with Meshy AI:
-//   text-to-3D preview -> refine (textures) -> auto-rig -> animations
-// and downloads the GLBs into public/models/.
+// Makes Joi's 3D bust from a concept image with Meshy image-to-3D, and saves
+// public/models/joi-bust.glb (+ a thumbnail and the task details).
 //
-// Usage:
-//   MESHY_API_KEY=... node scripts/generate-avatar.mjs
-//   node scripts/generate-avatar.mjs --preview <taskId>   # resume from an existing preview
-//   node scripts/generate-avatar.mjs --refine  <taskId>   # resume from an existing refine
-//   node scripts/generate-avatar.mjs --rig     <taskId>   # only (re)download rig + animations
+//   MESHY_API_KEY=... node scripts/generate-avatar.mjs [image]    (default public/models/joi-source.png)
+//   node scripts/generate-avatar.mjs --task <id>                   (download an existing task again)
 //
-// Options (env):
-//   AVATAR_PROMPT        override the character prompt
-//   AVATAR_ANIMATIONS    comma list of name:actionId, e.g. "idle:0,talk:12,wave:30"
+// A new model needs its face landmarks measured again: see MARKS in public/avatar.js.
 import 'dotenv/config';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const API = 'https://api.meshy.ai/openapi';
+const API = 'https://api.meshy.ai/openapi/v1/image-to-3d';
 const KEY = process.env.MESHY_API_KEY || 'proxy-injected';
 const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'models');
+const args = process.argv.slice(2);
 
-const PROMPT = process.env.AVATAR_PROMPT ||
-  'a friendly young woman virtual assistant, full body, stylized 3D character, short bob haircut, ' +
-  'casual modern outfit, hoodie and skirt, standing in A-pose, arms slightly away from body';
-const TEXTURE_PROMPT = 'soft stylized skin, warm brown eyes, dark bob hair, pastel lavender hoodie, ' +
-  'navy pleated skirt, white sneakers, clean and friendly look';
-const ANIMATIONS = (process.env.AVATAR_ANIMATIONS || 'idle:0')
-  .split(',').filter(Boolean).map((s) => {
-    const [name, id] = s.split(':');
-    return { name, actionId: Number(id) };
-  });
-
-const args = Object.fromEntries(
-  process.argv.slice(2).reduce((acc, a, i, arr) => {
-    if (a.startsWith('--')) acc.push([a.slice(2), arr[i + 1]]);
-    return acc;
-  }, []),
-);
-
-async function meshy(method, route, body) {
-  const res = await fetch(`${API}${route}`, {
+async function meshy(method, url, body) {
+  const res = await fetch(url, {
     method,
     headers: { Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(`${method} ${route} -> ${res.status}: ${text}`);
+  if (!res.ok) throw new Error(`${method} ${url} -> ${res.status}: ${text}`);
   return JSON.parse(text);
-}
-
-async function create(route, body) {
-  const r = await meshy('POST', route, body);
-  return r.result || r.id;
-}
-
-async function waitFor(route, label) {
-  for (;;) {
-    const t = await meshy('GET', route);
-    process.stdout.write(`\r${label}: ${t.status} ${t.progress ?? 0}%   `);
-    if (t.status === 'SUCCEEDED') { process.stdout.write('\n'); return t; }
-    if (t.status === 'FAILED' || t.status === 'CANCELED' || t.status === 'EXPIRED') {
-      throw new Error(`${label} ${t.status}: ${JSON.stringify(t.task_error)}`);
-    }
-    await new Promise((r) => setTimeout(r, 5000));
-  }
 }
 
 async function download(url, file) {
@@ -74,56 +34,31 @@ async function download(url, file) {
   console.log(`saved public/models/${file}`);
 }
 
-const glbOf = (t) => t.model_urls?.glb || t.output?.model_urls?.glb;
-
 async function main() {
-  await fs.mkdir(OUT, { recursive: true });
-  let rigId = args.rig;
-  const meta = { prompt: PROMPT };
-
-  if (!rigId) {
-    let refineId = args.refine;
-    if (!refineId) {
-      const previewId = args.preview || await create('/v2/text-to-3d', {
-        mode: 'preview', prompt: PROMPT, art_style: 'realistic', should_remesh: true,
-        topology: 'triangle', target_polycount: 30000, symmetry_mode: 'auto', pose_mode: 'a-pose',
-      });
-      console.log('preview task', previewId);
-      await waitFor(`/v2/text-to-3d/${previewId}`, 'preview');
-      meta.previewId = previewId;
-
-      refineId = await create('/v2/text-to-3d', {
-        mode: 'refine', preview_task_id: previewId, enable_pbr: true, texture_prompt: TEXTURE_PROMPT,
-      });
-      console.log('refine task', refineId);
-    }
-    const refined = await waitFor(`/v2/text-to-3d/${refineId}`, 'refine');
-    meta.refineId = refineId;
-    // (unrigged refined model: glbOf(refined))
-    if (refined.thumbnail_url) await download(refined.thumbnail_url, 'avatar.png');
-
-    rigId = await create('/v1/rigging', { input_task_id: refineId, height_meters: 1.65 });
-    console.log('rigging task', rigId);
+  let id = args[0] === '--task' ? args[1] : null;
+  if (!id) {
+    const image = args[0] || path.join(OUT, 'joi-source.png');
+    const ext = path.extname(image).slice(1).replace('jpg', 'jpeg');
+    const data = (await fs.readFile(image)).toString('base64');
+    ({ result: id } = await meshy('POST', API, {
+      image_url: `data:image/${ext};base64,${data}`,
+      should_texture: true, enable_pbr: true,
+      should_remesh: true, topology: 'triangle', target_polycount: 60000, symmetry_mode: 'auto',
+    }));
+    console.log('image-to-3d task', id);
   }
-
-  const rig = await waitFor(`/v1/rigging/${rigId}`, 'rigging');
-  meta.rigId = rigId;
-  const rr = rig.result || {};
-  await download(rr.rigged_character_glb_url, 'avatar.glb');
-
-  meta.animations = {};
-  for (const { name, actionId } of ANIMATIONS) {
-    try {
-      const id = await create('/v1/animations', { rig_task_id: rigId, action_id: actionId });
-      const a = await waitFor(`/v1/animations/${id}`, `animation ${name}`);
-      const url = a.result?.animation_glb_url;
-      if (url) { await download(url, `anim-${name}.glb`); meta.animations[name] = actionId; }
-    } catch (e) {
-      console.warn(`\nanimation ${name} (${actionId}) skipped: ${e.message}`);
-    }
+  let task;
+  for (;;) {
+    task = await meshy('GET', `${API}/${id}`);
+    process.stdout.write(`\r${task.status} ${task.progress ?? 0}%   `);
+    if (task.status === 'SUCCEEDED') break;
+    if (['FAILED', 'CANCELED', 'EXPIRED'].includes(task.status)) throw new Error(JSON.stringify(task.task_error));
+    await new Promise((r) => setTimeout(r, 5000));
   }
-  await fs.writeFile(path.join(OUT, 'avatar.json'), JSON.stringify(meta, null, 2));
-  console.log('done.');
+  console.log();
+  await download(task.model_urls.glb, 'joi-bust.glb');
+  if (task.thumbnail_url) await download(task.thumbnail_url, 'joi-bust.png');
+  await fs.writeFile(path.join(OUT, 'joi-bust.json'), JSON.stringify({ task: id, created: new Date().toISOString() }, null, 2));
 }
 
 main().catch((e) => { console.error('\n' + e.message); process.exit(1); });
