@@ -25,18 +25,33 @@
     button:hover { background: #44444f; }
     hr { border: 0; border-top: 1px solid #3a3a46; margin: 8px 0; }
     #status { position: fixed; bottom: 12px; left: 12px; color: #8d8a99; }
+    .seg { display: flex; align-items: center; gap: 8px; padding: 2px 4px; margin: 0 -4px; border-radius: 6px; }
+    .seg label { padding: 1px 0; }
+    .seg .name { cursor: pointer; flex: 1; padding: 2px 0; }
+    .seg.target { background: #3b3b4c; outline: 1px solid #7a7a92; }
+    .seg.target .name::after { content: '  ✎'; color: #c9c6d6; }
+    .hint { color: #8d8a99; font-size: 12px; margin: 2px 0 6px; max-width: 240px; }
+    input[type=range] { flex: 1; }
+    #paint-box.on { color: #ffd166; }
   </style>
 </head>
 <body>
   <canvas id="view"></canvas>
   <div id="panel">
     <h1>Face segments</h1>
+    <div class="hint">Tick to show a part. Click a name to paint into it.</div>
     <div id="segs"></div>
     <div class="row"><button id="all">All on</button><button id="none">All off</button></div>
     <hr />
     <label><input type="checkbox" id="tint" checked /> Colour by segment</label>
     <label><input type="checkbox" id="wire" /> Wireframe</label>
     <label><input type="checkbox" id="rest-ghost" /> Show switched-off parts faintly</label>
+    <hr />
+    <label id="paint-box"><input type="checkbox" id="paint" /> Paint mode (P)</label>
+    <div class="row" style="align-items:center">Brush <input type="range" id="brush" min="0" max="20" step="0.5" value="3" /> <span id="brush-mm">3 mm</span></div>
+    <div class="hint">Click or drag on the head to move what is under the brush into the part marked ✎. Only parts that are shown get repainted, so hide a part to protect it. Brush 0 takes one triangle. While painting, right-drag turns the head.</div>
+    <div class="row"><button id="undo">Undo (Ctrl+Z)</button><button id="reset">Reset</button></div>
+    <div class="row"><button id="download">Download segments.bin</button></div>
   </div>
   <div id="status">Loading the head…</div>
   <script type="module" src="./playground.js"></script>

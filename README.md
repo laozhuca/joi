@@ -54,7 +54,7 @@ The first run asks for an OpenRouter key and stores it in Secret Manager as `JOI
 
 `npm run build:pages` builds a static copy into `dist/`. `.github/workflows/pages.yml` rebuilds it on every push to `main` and publishes it to the `gh-pages` branch. ElevenLabs voices need the local Node server, so the Pages site uses the browser's built-in voices.
 
-The segment playground is at `playground.html` (https://laozhuca.github.io/joi/playground.html): the bald open-mouth head split into eyeballs, eyelids, teeth, lips, inside of the mouth, skin round the mouth, nose, forehead, temples, cheeks, chin, jaw, ears, head, neck, and shirt and shoulders, with a switch for each part.
+The segment playground is at `playground.html` (https://laozhuca.github.io/joi/playground.html): the bald open-mouth head split into eyeballs, eyelids, teeth, lips, inside of the mouth, skin round the mouth, nose, forehead, temples, cheeks, chin, jaw, ears, head, neck, and shirt and shoulders, with a switch for each part. In paint mode you pick a part by its name and click or drag on the head to move triangles into it; edits stay in the browser and can be downloaded as `segments.bin` (to keep them, replace `public/models/segments.bin` with it).
 
 ## The avatar (Meshy AI)
 
