@@ -6,7 +6,7 @@ Talk to Joi with your voice, hear her answer, and watch her talk back.
 
 - **Voice in** — browser speech recognition (Web Speech API). Tap the mic or press <kbd>Space</kbd>. Hands-free mode starts listening again after Joi finishes.
 - **Brain** — DeepSeek V4 Flash through OpenRouter, called by Joi's own reply server (`server/joi.py`), which holds the key, so visitors need none. When that server can't be reached, a small model (SmolLM2) runs in the visitor's browser instead. This is the same setup as [Navigator](https://github.com/laozhuca/navigator).
-- **Voice out** — the browser's built-in speech synthesis by default (pick a voice in the panel), or ElevenLabs when `ELEVENLABS_API_KEY` is set.
+- **Voice out** — [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), a natural-sounding open voice model that runs in the visitor's browser (`public/voice.js`, about a 90 MB download the first time, then cached). Pick from 8 female voices in the panel. The browser's built-in voice speaks while Kokoro loads, for replies that aren't in English, and if Kokoro fails. On the local server, ElevenLabs takes over when `ELEVENLABS_API_KEY` is set. Add `?gpu` to the page address to run Kokoro on the graphics card (WebGPU): much faster, but a ~330 MB first download.
 - **Avatar** — a 3D girl generated, textured, rigged and animated with **Meshy AI**, rendered with three.js. While Joi talks, her mouth opens with the voice level, and her head nods and tilts. A Meshy idle animation runs underneath, and her head keeps turning back to face you.
 
 ![Joi](public/models/avatar.png)
@@ -80,6 +80,7 @@ server/joi.py             reply server (DeepSeek V4 Flash via OpenRouter), deplo
 public/index.html         UI shell
 public/app.js             speech recognition, reply server / browser model, sentence-by-sentence TTS
 public/model.js           in-browser fallback model (SmolLM2)
+public/voice.js           in-browser Kokoro voice (worker)
 public/avatar.js          three.js scene, Meshy avatar, talking animation
 scripts/generate-avatar.mjs  Meshy pipeline
 scripts/build-pages.mjs   static build for GitHub Pages
