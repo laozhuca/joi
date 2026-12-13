@@ -1,25 +1,9 @@
 import { Avatar } from './avatar.js';
-import { SYSTEM, MODEL, REQUEST } from './persona.js';
 
 const $ = (id) => document.getElementById(id);
 const log = $('log'), statusEl = $('status'), micBtn = $('mic'), interimEl = $('interim');
 const history = [];
 
-// Static mode (GitHub Pages): no server, so the browser calls Claude directly
-// with the visitor's own API key, stored only in this browser's localStorage.
-const STATIC = await fetch('static.json').then((r) => r.ok).catch(() => false);
-const KEY_STORE = 'joi-anthropic-key';
-if (STATIC) {
-  $('keyrow').hidden = false;
-  const input = $('apikey');
-  input.value = localStorage.getItem(KEY_STORE) || '';
-  input.onchange = () => {
-    const v = input.value.trim();
-    if (v) localStorage.setItem(KEY_STORE, v); else localStorage.removeItem(KEY_STORE);
-    claude = null;
-  };
-}
-let claude = null;
 let state = 'idle';
 
 const avatar = new Avatar($('avatar'));
@@ -55,7 +39,7 @@ class Speaker {
     this.ctx = null;
     this.onIdle = () => {};
     this.gen = 0;
-    if (!STATIC) fetch('api/tts/status').then((r) => r.json()).then((j) => { this.useServerTTS = j.enabled; }).catch(() => {});
+    fetch('api/tts/status').then((r) => r.json()).then((j) => { this.useServerTTS = j.enabled; }).catch(() => {});
     this.loadVoices();
     speechSynthesis.onvoiceschanged = () => this.loadVoices();
   }
@@ -229,7 +213,7 @@ async function send(text) {
   let full = '', pending = '';
 
   const flush = (force) => {
-    // Speak complete sentences as soon as they arrive.
+    // Speak sentence by sentence (short utterances avoid browser TTS cut-offs).
     const re = /^(.+?[.!?…]+["')\]]?)(\s+|$)/s;
     let m;
     while ((m = pending.match(re)) && (m[2] || force)) {
@@ -240,12 +224,9 @@ async function send(text) {
   };
 
   try {
-    const onText = (t) => {
-      full += t; pending += t;
-      el.textContent = full; log.scrollTop = log.scrollHeight;
-      flush(false);
-    };
-    await (STATIC ? streamDirect(onText) : streamFromServer(onText));
+    const answer = await getAnswer();
+    full = answer; pending = answer;
+    el.textContent = full; log.scrollTop = log.scrollHeight;
     flush(true);
     history.push({ role: 'assistant', content: full || '…' });
     if (!full) { el.remove(); setState('idle'); }
@@ -257,51 +238,100 @@ async function send(text) {
   }
 }
 
-// Local server mode: the Node server holds the API key and relays the stream.
-async function streamFromServer(onText) {
-  const res = await fetch('api/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages: history }),
-  });
-  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buf = '';
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += value;
-    let i;
-    while ((i = buf.indexOf('\n\n')) >= 0) {
-      const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
-      const event = chunk.match(/^event: (.*)$/m)?.[1];
-      const data = JSON.parse(chunk.match(/^data: (.*)$/m)?.[1] || '{}');
-      if (event === 'delta') onText(data.text);
-      else if (event === 'error') throw new Error(data.message);
-    }
+// ---------------------------------------------------------------- brain
+// Joi's reply server (server/joi.py, on Cloud Run) holds the OpenRouter key and
+// answers with DeepSeek V4 Flash, so visitors need no key. When it can't be
+// reached, a small model is loaded into the browser instead (model.js).
+// The same pattern as laozhuca/navigator.
+const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const servers = [
+  ...(local ? ['http://localhost:8080'] : []),
+  'https://joi-oracle-14883962202.us-central1.run.app',
+];
+
+async function healthy(server) {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 4000);
+  try {
+    return (await fetch(server + '/health', { cache: 'no-store', signal: stop.signal })).ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-// Static mode: call Claude from the browser with the visitor's key.
-async function streamDirect(onText) {
-  const apiKey = localStorage.getItem(KEY_STORE);
-  if (!apiKey) {
-    $('apikey').focus();
-    throw new Error('add your Anthropic API key in the box below first');
-  }
-  if (!claude) {
-    const { default: Anthropic } = await import('./vendor/anthropic.js');
-    claude = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
-  }
-  const stream = claude.beta.messages.stream({ ...REQUEST, model: MODEL, system: SYSTEM, messages: history });
+// The first server that answers, or null. Checking also wakes it from sleep.
+async function findServer() {
+  const answers = await Promise.all(servers.map(healthy));
+  return servers[answers.indexOf(true)] ?? null;
+}
+
+async function askServer(server) {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 25000);
   try {
-    for await (const event of stream) {
-      if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') onText(event.delta.text);
-    }
-    const final = await stream.finalMessage();
-    if (final.stop_reason === 'refusal') onText(" Sorry, I can't help with that one.");
-  } catch (e) {
-    if (e?.status === 401) throw new Error('that API key was rejected — check it and try again');
-    throw new Error(e?.status ? `Claude API error ${e.status}` : (e?.message || 'request failed'));
+    // Sent as text/plain so the browser needn't ask permission first (no CORS preflight).
+    const body = JSON.stringify({
+      messages: history.slice(-12),
+      zone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+      offset: -new Date().getTimezoneOffset(),
+    });
+    const response = await fetch(server + '/reply', { method: 'POST', body, signal: stop.signal });
+    const data = await response.json();
+    if (response.ok && data.answer) return data.answer;
+    if (response.status === 429 || response.status === 413) return data.error;
+  } catch {
+  } finally {
+    clearTimeout(timer);
   }
+  return null;
+}
+
+let worker, pendingReply;
+const lostThought = "Sorry, I lost my train of thought. Could you say that again?";
+function startWorker() {
+  const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  worker = new Worker(new URL('./model.js?v=1' + (apple ? '&cpu&small' : ''), import.meta.url), { type: 'module' });
+  worker.onmessage = ({ data }) => {
+    if (data.ready) return;
+    if (typeof data.progress === 'number') {
+      interimEl.textContent = `Loading Joi's offline brain… ${Math.round(data.progress * 100)}%`;
+      return;
+    }
+    interimEl.textContent = '';
+    pendingReply?.(data.error ? lostThought : data.answer);
+    pendingReply = null;
+  };
+  worker.onerror = () => {
+    worker.terminate();
+    worker = undefined;
+    pendingReply?.(lostThought);
+    pendingReply = null;
+  };
+}
+function askBrowser() {
+  if (!worker) startWorker();
+  return new Promise((resolve) => {
+    pendingReply = resolve;
+    worker.postMessage(history.slice(-6));
+  });
+}
+
+// Wake the server on open (it sleeps when idle); where none answers, warm up
+// the browser model in the background instead.
+const serverCheck = findServer();
+serverCheck.then((server) => {
+  if (server) return;
+  navigator.storage?.persist?.().catch(() => {});
+  try { startWorker(); worker.postMessage({ load: true }); } catch {}
+});
+
+async function getAnswer() {
+  const server = await serverCheck;
+  if (server) {
+    const answer = await askServer(server);
+    if (answer) return answer;
+  }
+  return askBrowser();
 }

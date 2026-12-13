@@ -2,10 +2,10 @@
 
 Talk to Joi with your voice, hear her answer, and watch her talk back.
 
-**Live demo:** https://laozhuca.github.io/joi/ (open it in Chrome or Edge and paste your own Anthropic API key into the panel)
+**Live demo:** https://laozhuca.github.io/joi/ (open it in Chrome or Edge; no key or sign-in needed)
 
 - **Voice in** — browser speech recognition (Web Speech API). Tap the mic or press <kbd>Space</kbd>. Hands-free mode starts listening again after Joi finishes.
-- **Brain** — Claude (`claude-opus-5-5` by default), streamed so Joi starts speaking after the first sentence.
+- **Brain** — DeepSeek V4 Flash through OpenRouter, called by Joi's own reply server (`server/joi.py`), which holds the key, so visitors need none. When that server can't be reached, a small model (SmolLM2) runs in the visitor's browser instead. This is the same setup as [Navigator](https://github.com/laozhuca/navigator).
 - **Voice out** — the browser's built-in speech synthesis by default (pick a voice in the panel), or ElevenLabs when `ELEVENLABS_API_KEY` is set.
 - **Avatar** — a 3D girl generated, textured, rigged and animated with **Meshy AI**, rendered with three.js. While Joi talks, her mouth opens with the voice level, and her head nods and tilts. A Meshy idle animation runs underneath, and her head keeps turning back to face you.
 
@@ -15,19 +15,37 @@ Talk to Joi with your voice, hear her answer, and watch her talk back.
 
 ```bash
 npm install
-cp .env.example .env   # add ANTHROPIC_API_KEY (or run `ant auth login`)
 npm start
 ```
 
-Open http://localhost:3000 in Chrome or Edge. Speech recognition needs one of those browsers, and it only runs on `localhost` or HTTPS. Allow microphone access when the browser asks.
+In a second terminal, start the reply server (Python 3.10+, standard library only):
 
-## GitHub Pages (static) version
+```bash
+OPENROUTER_API_KEY=... ALLOWED_ORIGINS=http://localhost:3000 python3 server/joi.py
+```
 
-GitHub Pages can't run the Node server, so `npm run build:pages` builds a static copy into `dist/`. In that copy the browser calls Claude directly with an API key that each visitor enters. The key is stored only in that browser's `localStorage` and is sent only to `api.anthropic.com`. ElevenLabs is not available there, so the static copy uses the browser's built-in voices.
+Open http://localhost:3000 in Chrome or Edge. On localhost the page asks the reply server at `http://localhost:8080` first. Without it, the page uses the deployed server, and then the in-browser model. Speech recognition needs one of those browsers, and it only runs on `localhost` or HTTPS. Allow microphone access when the browser asks.
 
-`.github/workflows/pages.yml` rebuilds the site on every push to `main` and publishes it to the `gh-pages` branch. If the site doesn't appear, open **Settings → Pages** and set the source to the `gh-pages` branch, `/ (root)` folder.
+## Where replies come from
 
-Anyone who has the page and a key can use it, and the key's usage is billed to its owner. Don't paste a key on a shared computer.
+1. **Joi's reply server**, `server/joi.py`, copied from Navigator's. It sends the last 12 turns of the conversation, plus the visitor's time zone, to DeepSeek V4 Flash on OpenRouter. Questions that need live facts (weather, news, prices) get a 3-result OpenRouter web search, which costs extra per search; set `WEB_SEARCH=off` to turn it off. The server uses only the Python standard library and holds the OpenRouter key. It answers only `https://laozhuca.github.io`, allows each visitor 10 messages a minute and 300 a day, and stops after 5,000 replies a day. Messages are not logged.
+2. **The in-browser model**, `public/model.js`, copied from Navigator's. If the server can't be reached, the page loads Transformers.js and SmolLM2 into the browser. It is slower and much simpler, but needs no server at all.
+
+Joi's personality is `server/voice.txt`. The server re-reads it from GitHub (`main`) every 5 minutes, so a change to that file reaches the live server within about 10 minutes, with no deploy.
+
+### Deploying the reply server
+
+Needs `gcloud` signed in to the project:
+
+```bash
+PROJECT=your-project server/deploy.sh
+```
+
+The first run asks for an OpenRouter key and stores it in Secret Manager as `JOI_OPENROUTER_KEY`. Use a key made for Joi, with a credit limit set in OpenRouter: the server is public, and that limit caps what it can spend. Deployed to Navigator's project and region, the service gets the address the page already expects (`https://joi-oracle-14883962202.us-central1.run.app`). Deployed anywhere else, put the printed address in `servers` in `public/app.js`.
+
+## GitHub Pages
+
+`npm run build:pages` builds a static copy into `dist/`. `.github/workflows/pages.yml` rebuilds it on every push to `main` and publishes it to the `gh-pages` branch. ElevenLabs voices need the local Node server, so the Pages site uses the browser's built-in voices.
 
 ## The avatar (Meshy AI)
 
@@ -57,21 +75,20 @@ The script runs `text-to-3d` preview → refine → `rigging` → `animations` a
 ## Project layout
 
 ```
-server.js                 Express: /api/chat (Claude SSE stream), /api/tts (optional ElevenLabs)
+server.js                 local dev server: static files, /api/tts (optional ElevenLabs)
+server/joi.py             reply server (DeepSeek V4 Flash via OpenRouter), deploy.sh, voice.txt
 public/index.html         UI shell
-public/persona.js         Joi's system prompt and model settings (shared by both modes)
-public/app.js             speech recognition, chat streaming, sentence-by-sentence TTS
+public/app.js             speech recognition, reply server / browser model, sentence-by-sentence TTS
+public/model.js           in-browser fallback model (SmolLM2)
 public/avatar.js          three.js scene, Meshy avatar, talking animation
 scripts/generate-avatar.mjs  Meshy pipeline
 scripts/build-pages.mjs   static build for GitHub Pages
 ```
 
-## Configuration (`.env`)
+## Local server configuration (`.env`)
 
 | Variable | Purpose |
 |---|---|
-| `ANTHROPIC_API_KEY` | Claude API key (not needed after `ant auth login`) |
-| `JOI_MODEL` | Model override (default `claude-opus-5-5`) |
 | `MESHY_API_KEY` | Only for `npm run avatar` |
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | Optional higher-quality voice |
 | `PORT` | Default 3000 |

@@ -1,11 +1,9 @@
 #!/usr/bin/env node
 // Builds a static copy of Joi into dist/ for GitHub Pages (or any static host).
-// On a static host there is no server, so the browser talks to Claude directly
-// with an API key the visitor enters (kept only in their browser's localStorage).
+// Replies come from Joi's reply server (server/joi.py) or the in-browser model.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
@@ -25,18 +23,5 @@ for (const f of [
   await fs.copyFile(path.join(three, f), path.join(dist, 'vendor/three', f));
 }
 
-// Anthropic SDK bundled as one browser ES module.
-await build({
-  stdin: { contents: "export { default } from '@anthropic-ai/sdk';", resolveDir: root },
-  bundle: true,
-  format: 'esm',
-  platform: 'browser',
-  minify: true,
-  outfile: path.join(dist, 'vendor/anthropic.js'),
-  logLevel: 'warning',
-});
-
-// Marks the build as static so the app skips the /api/* server routes.
-await fs.writeFile(path.join(dist, 'static.json'), JSON.stringify({ static: true }));
 await fs.writeFile(path.join(dist, '.nojekyll'), '');
 console.log('built dist/');

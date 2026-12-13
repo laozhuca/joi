@@ -39,7 +39,3 @@ h1 { margin: 0; font-size: 22px; letter-spacing: 0.04em;
 @media (max-width: 760px) {
   #panel { top: auto; height: 52vh; right: 12px; left: 12px; bottom: 12px; width: auto; }
 }
-#keyrow { display: flex; flex-direction: column; gap: 4px; }
-#keyrow[hidden] { display: none; }
-#keyrow input { padding: 7px 9px; border-radius: 8px; border: 1px solid #3a3452; background: #1a1727; color: var(--text); }
-#keyrow small { color: var(--muted); font-size: 11px; }

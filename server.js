@@ -1,62 +1,15 @@
+// Local development server: serves the page and, optionally, ElevenLabs voices.
+// Joi's replies come from her reply server (server/joi.py), not from here.
 import 'dotenv/config';
 import express from 'express';
-import Anthropic from '@anthropic-ai/sdk';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SYSTEM, MODEL as DEFAULT_MODEL, REQUEST } from './public/persona.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'three')));
-
-const client = new Anthropic();
-const MODEL = process.env.JOI_MODEL || DEFAULT_MODEL;
-
-
-// POST /api/chat  { messages: [{role, content}] }  ->  Server-Sent Events of text deltas
-app.post('/api/chat', async (req, res) => {
-  const messages = (req.body?.messages || [])
-    .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
-    .slice(-40);
-  if (!messages.length || messages[0].role !== 'user') {
-    return res.status(400).json({ error: 'messages must start with a user turn' });
-  }
-
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream',
-    'Cache-Control': 'no-cache',
-    Connection: 'keep-alive',
-  });
-  const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-
-  const stream = client.beta.messages.stream({
-    ...REQUEST,
-    model: MODEL,
-    system: SYSTEM,
-    messages,
-  });
-  let clientGone = false;
-  res.on('close', () => { if (!res.writableEnded) { clientGone = true; stream.abort(); } });
-
-  try {
-    for await (const event of stream) {
-      if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
-        send('delta', { text: event.delta.text });
-      }
-    }
-    const final = await stream.finalMessage();
-    if (final.stop_reason === 'refusal') send('delta', { text: "Sorry, I can't help with that one." });
-    send('done', {});
-  } catch (err) {
-    if (!clientGone) {
-      console.error('chat error:', err?.status, err?.message);
-      send('error', { message: err instanceof Anthropic.APIError ? `Claude API error ${err.status}` : 'Chat failed' });
-    }
-  }
-  res.end();
-});
 
 // Optional higher-quality voice via ElevenLabs. Returns 404 when not configured,
 // so the browser falls back to its built-in speech synthesis.
