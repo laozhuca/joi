@@ -1,4 +1,4 @@
-import { Avatar } from './avatar.js?v=6';
+import { Avatar } from './avatar.js?v=7';
 import { keyframes } from './lipsync.js';
 
 const $ = (id) => document.getElementById(id);
@@ -94,6 +94,25 @@ for (const type of ['pointerdown', 'touchend', 'keydown', 'click']) {
   addEventListener(type, unlockAudio, { capture: true, passive: true });
 }
 
+const APPLE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
+// Split text into pieces of at most max characters, at commas or other pauses
+// when possible, else between words.
+function splitForVoice(text, max) {
+  const out = [];
+  let rest = text.trim();
+  while (rest.length > max) {
+    const head = rest.slice(0, max + 1);
+    let cut = Math.max(head.lastIndexOf(', '), head.lastIndexOf('; '), head.lastIndexOf(': '), head.lastIndexOf(' - '));
+    if (cut < max * 0.4) cut = head.lastIndexOf(' ');
+    if (cut <= 0) cut = max;
+    out.push(rest.slice(0, cut + 1).trim());
+    rest = rest.slice(cut + 1).trim();
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+
 class Speaker {
   constructor() {
     this.queue = [];
@@ -120,7 +139,7 @@ class Speaker {
     const k = this.kokoro;
     if (k.worker) return;
     const gpu = new URLSearchParams(location.search).has('gpu') ? '&gpu' : '';
-    k.worker = new Worker(new URL(`./voice.js?v=4${gpu}`, import.meta.url), { type: 'module' });
+    k.worker = new Worker(new URL(`./voice.js?v=7${gpu}`, import.meta.url), { type: 'module' });
     k.state = 'loading';
     k.worker.onmessage = ({ data }) => {
       if (typeof data.progress === 'number') {
@@ -151,16 +170,37 @@ class Speaker {
     k.state = 'failed';
     k.worker?.terminate();
     loadState.voiceDone = true; showLoad();
-    this.showVoiceStatus("Joi's voice couldn't load in this browser, so she'll answer in text. Reloading the page may help.");
+    this.showVoiceStatus(`Joi's voice couldn't load in this browser (${why || 'unknown error'}), so she'll answer in text. Reloading the page may help.`);
   }
 
-  async kokoroAudio(text, voice) {
+  kokoroPart(text, voice) {
     const k = this.kokoro;
     const id = ++k.next;
-    const { audio, rate, phones } = await new Promise((resolve, reject) => {
-      k.pending.set(id, { resolve, reject });
+    return new Promise((resolve, reject) => {
+      // If the phone stops the voice without a word (out of memory), don't wait forever.
+      const timer = setTimeout(() => { k.pending.delete(id); reject(new Error('the voice stopped answering')); }, 60000);
+      k.pending.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
       k.worker.postMessage({ id, text, voice });
     });
+  }
+
+  // Text too long for one go is voiced in pieces and joined: the voice model
+  // needs memory in proportion to the length of what it says, and phones have
+  // little to spare (say() already splits sentences, so this is rare).
+  async kokoroAudio(text, voice) {
+    const parts = splitForVoice(text, APPLE ? 70 : 180);
+    const got = [];
+    for (const part of parts) got.push(await this.kokoroPart(part, voice));
+    const rate = got[0].rate;
+    const audio = new Float32Array(got.reduce((n, g) => n + g.audio.length, 0));
+    const phones = [];
+    let at = 0;
+    for (const g of got) {
+      audio.set(g.audio, at);
+      const shift = at / rate;
+      for (let i = 0; i < (g.phones?.length ?? 0); i += 3) phones.push(g.phones[i], +(g.phones[i + 1] + shift).toFixed(4), +(g.phones[i + 2] + shift).toFixed(4));
+      at += g.audio.length;
+    }
     this.ctx ||= audioContext();
     const buf = this.ctx.createBuffer(1, audio.length, rate);
     buf.copyToChannel(audio, 0);
@@ -179,6 +219,12 @@ class Speaker {
   // Audio for each sentence starts generating as soon as the sentence is
   // queued, so the next one is ready while the current one plays.
   say(text) {
+    // Long sentences go in shorter pieces (see splitForVoice), each played as
+    // soon as it is ready.
+    for (const part of splitForVoice(text, APPLE ? 70 : 180)) this.sayPart(part);
+  }
+
+  sayPart(text) {
     let audio = null;
     if (this.useServerTTS) audio = this.elevenLabsAudio(text);
     else if (this.kokoro.state === 'ready' && latin(text)) audio = this.kokoroAudio(text, VOICE);
@@ -208,6 +254,11 @@ class Speaker {
       }
     } catch (e) {
       console.warn('this sentence could not be voiced; it stays as text', e);
+      // Say so once, with the reason, rather than going quiet.
+      if (!this.toldVoiceError) {
+        this.toldVoiceError = true;
+        this.showVoiceStatus(`Joi couldn't speak that sentence (${e?.message || e}), so it stays as text.`);
+      }
     }
     if (gen === this.gen) this.next();
   }
@@ -249,6 +300,7 @@ class Speaker {
   }
 }
 const speaker = new Speaker();
+window.joi.speaker = speaker;
 
 // ---------------------------------------------------------------- voice in
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -393,8 +445,7 @@ async function askServer(server) {
 let worker, pendingReply;
 const lostThought = "Sorry, I lost my train of thought. Could you say that again?";
 function startWorker() {
-  const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-  worker = new Worker(new URL('./model.js?v=1' + (apple ? '&cpu&small' : ''), import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./model.js?v=1' + (APPLE ? '&cpu&small' : ''), import.meta.url), { type: 'module' });
   worker.onmessage = ({ data }) => {
     if (data.ready) return;
     if (typeof data.progress === 'number') {
