@@ -1,4 +1,4 @@
-import { Avatar } from './avatar.js?v=8';
+import { Avatar } from './avatar.js?v=9';
 import { keyframes } from './lipsync.js';
 
 const $ = (id) => document.getElementById(id);
@@ -139,7 +139,7 @@ class Speaker {
     const k = this.kokoro;
     if (k.worker) return;
     const gpu = new URLSearchParams(location.search).has('gpu') ? '&gpu' : '';
-    k.worker = new Worker(new URL(`./voice.js?v=8${gpu}`, import.meta.url), { type: 'module' });
+    k.worker = new Worker(new URL(`./voice.js?v=9${gpu}`, import.meta.url), { type: 'module' });
     k.state = 'loading';
     k.worker.onmessage = ({ data }) => {
       if (typeof data.progress === 'number') {
@@ -369,8 +369,10 @@ $('textform').onsubmit = (e) => {
 // they are in is spoken.
 const CUES = { nod: 'nod', nods: 'nod', shake: 'shake', 'shakes head': 'shake', tilt: 'tilt', 'tilts head': 'tilt',
   wink: 'wink', winks: 'wink', shrug: 'shrug', shrugs: 'shrug', eyeroll: 'eyeroll', 'eye roll': 'eyeroll',
-  'rolls eyes': 'eyeroll', 'roll eyes': 'eyeroll' };
-const CUE = /\s*[\[*(]\s*(nods?|shakes? head|shake|tilts? head|tilt|winks?|shrugs?|eye ?roll|rolls? eyes)\s*[\])*]/gi;
+  'rolls eyes': 'eyeroll', 'roll eyes': 'eyeroll', smile: 'smile', smiles: 'smile', grin: 'grin', grins: 'grin',
+  laugh: 'laugh', laughs: 'laugh', giggle: 'laugh', giggles: 'laugh', surprised: 'surprise', surprise: 'surprise', gasp: 'surprise', gasps: 'surprise',
+  pout: 'pout', pouts: 'pout', ooh: 'ooh', oh: 'ooh' };
+const CUE = /\s*[\[*(]\s*(nods?|shakes? head|shake|tilts? head|tilt|winks?|shrugs?|eye ?roll|rolls? eyes|smiles?|grins?|laughs?|giggles?|surprised?|gasps?|pouts?|ooh)\s*[\])*]/gi;
 function takeCues(text) {
   const moves = [];
   const clean = text.replace(CUE, (_, cue) => { moves.push(CUES[cue.toLowerCase().replace(/\s+/, ' ')] ?? CUES[cue.toLowerCase().replace(/s\b/, '')]); return ''; });
@@ -379,11 +381,14 @@ function takeCues(text) {
 // Without cues: a gesture the visitor asked for, or one the words call for.
 function guessMove(asked, answer) {
   const ask = [[/\bwink/i, 'wink'], [/\bshrug/i, 'shrug'], [/roll(ing)? (your )?eyes|eye ?roll/i, 'eyeroll'],
-    [/shake (your )?head|shaking (your )?head/i, 'shake'], [/\bnod/i, 'nod'], [/tilt (your )?head|move (your )?head/i, 'tilt']];
+    [/shake (your )?head|shaking (your )?head/i, 'shake'], [/\bnod/i, 'nod'], [/tilt (your )?head|move (your )?head/i, 'tilt'],
+    [/\blaugh/i, 'laugh'], [/\bgrin/i, 'grin'], [/\bsmile/i, 'smile'], [/\bpout/i, 'pout'], [/surprised|look shocked/i, 'surprise']];
   for (const [re, m] of ask) if (re.test(asked)) return m;
   const say = [[/\b(i don'?t know|not sure|no idea|who knows|beats me|hard to say|i guess)\b/i, 'shrug'],
     [/^(yes|yeah|yep|sure|of course|absolutely|definitely|exactly)\b/i, 'nod'], [/^(no|nope|nah)\b/i, 'shake'],
-    [/;\)|\bjust kidding\b|\bteasing\b|\bhehe\b/i, 'wink'], [/\b(ugh|oh please|seriously\?)/i, 'eyeroll']];
+    [/;\)|\bjust kidding\b|\bteasing\b/i, 'wink'], [/\b(ugh|oh please|seriously\?)/i, 'eyeroll'],
+    [/\b(haha+|hahaha|lol|hehe+)\b/i, 'laugh'], [/^(wow|whoa|what\?!|no way)\b/i, 'surprise'], [/^(aww+|hmph)\b/i, 'pout'],
+    [/:\)|\b(glad|happy|love that|aww that's sweet|thank you|thanks)\b/i, 'smile']];
   for (const [re, m] of say) if (re.test(answer)) return m;
   return null;
 }

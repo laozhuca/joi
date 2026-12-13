@@ -94,7 +94,19 @@ const EARS = [
 const ease = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 // Up over rise seconds, held, down over fall seconds.
 const env = (x, rise, hold, fall) => (x < rise ? ease(x / rise) : x < rise + hold ? 1 : 1 - ease((x - rise - hold) / fall));
-const GESTURES = { nod: 0.9, shake: 1.05, tilt: 1.7, wink: 0.6, eyeroll: 1.5, shrug: 1.3 };
+const GESTURES = { nod: 0.9, shake: 1.05, tilt: 1.7, wink: 0.6, eyeroll: 1.5, shrug: 1.3,
+  smile: 2.6, grin: 2.2, laugh: 2.1, surprise: 1.7, pout: 1.7, ooh: 1.3 };
+
+// Facial expressions, each a shape of her face (models/expressions.bin, made
+// from expression portraits and 3D models of them, see art/expressions). The
+// open-mouthed ones also open the mouth through the lip-sync rig (amounts as in
+// lipsync.js), which draws the teeth and the inside of the mouth.
+const EXPRESSIONS = ['smile', 'wink', 'grin', 'laugh', 'surprise', 'pout', 'oh'];
+const EXPRESSION_MOUTH = {
+  grin: { jaw: 0.004, lift: 0.0035, wide: 0.6 },
+  laugh: { jaw: 0.011, lift: 0.004, wide: 0.55 },
+  surprise: { jaw: 0.011, round: 0.55 },
+};
 const GESTURE_MOVES = {
   // Two nods.
   nod(x, s) { s.nod += 0.11 * Math.sin(Math.PI * x / 0.45) ** 2; },
@@ -107,7 +119,10 @@ const GESTURE_MOVES = {
     const e = env(x, 0.09, 0.2, 0.2);
     s.wink[side < 0 ? 0 : 1] = e;
     s.tilt += 0.06 * -side * env(x, 0.15, 0.25, 0.2);
-    s.smile = Math.max(s.smile, 0.6 * env(x, 0.12, 0.3, 0.18));
+    // The wink's face is made for the eye on her left; with the other eye, a smile.
+    const face = env(x, 0.12, 0.3, 0.18);
+    if (side > 0) s.exp.wink = Math.max(s.exp.wink, face);
+    else s.exp.smile = Math.max(s.exp.smile, 0.7 * face);
   },
   // The eyes swing up and across the top from one side to the other, the
   // head tipping back a touch.
@@ -125,8 +140,22 @@ const GESTURE_MOVES = {
     s.shrug[0] = s.shrug[1] = 0.03 * e;
     s.tilt += 0.07 * side * e;
     s.nod -= 0.02 * e;
-    s.smile = Math.max(s.smile, 0.3 * e);
+    s.exp.smile = Math.max(s.exp.smile, 0.35 * e);
   },
+  // Expressions: the face eases in, holds and eases out, with a little head movement.
+  smile(x, s, side) { const e = env(x, 0.35, 1.6, 0.65); s.exp.smile = Math.max(s.exp.smile, e); s.tilt += 0.04 * side * e; },
+  grin(x, s, side) { const e = env(x, 0.25, 1.3, 0.6); s.exp.grin = Math.max(s.exp.grin, e); s.tilt += 0.05 * side * e; s.nod -= 0.02 * e; },
+  // Laughing: the head bobs and tips back, the jaw bounces with each "ha".
+  laugh(x, s, side) {
+    const e = env(x, 0.2, 1.3, 0.6);
+    s.exp.laugh = Math.max(s.exp.laugh, e);
+    s.ha = 0.75 + 0.25 * Math.sin(2 * Math.PI * x / 0.27);
+    s.nod += e * (0.025 * Math.sin(2 * Math.PI * x / 0.27) - 0.06);
+    s.tilt += 0.05 * side * e;
+  },
+  surprise(x, s) { const e = env(x, 0.12, 1.0, 0.55); s.exp.surprise = Math.max(s.exp.surprise, e); s.nod -= 0.05 * e; },
+  pout(x, s, side) { const e = env(x, 0.25, 1.0, 0.45); s.exp.pout = Math.max(s.exp.pout, e); s.tilt += 0.06 * side * e; s.turn -= 0.08 * side * e; },
+  ooh(x, s, side) { const e = env(x, 0.2, 0.65, 0.4); s.exp.oh = Math.max(s.exp.oh, e); s.nod -= 0.03 * e; s.tilt += 0.03 * side * e; },
 };
 
 export class Avatar {
@@ -177,6 +206,7 @@ export class Avatar {
       uEyeMask0: { value: null },              // where each painted eye is cut away
       uEyeMask1: { value: null },
       uEyeView: { value: [new THREE.Vector3(), new THREE.Vector3()] },
+      uExp: { value: new Float32Array(EXPRESSIONS.length) },   // how much of each expression
     };
     this.gaze = { now: new THREE.Vector2(), goal: new THREE.Vector2(), next: 1 };
     this.blink = { next: 2, start: -1, double: false };
@@ -204,7 +234,7 @@ export class Avatar {
   }
 
   // onProgress(0..1) reports the download.
-  async load(url = 'models/joi-bust.glb', onProgress = () => {}) {
+  async load(url = 'models/joi-bust.glb?v=9', onProgress = () => {}) {
     const gltf = await new GLTFLoader().loadAsync(url, (e) => e.total && onProgress(e.loaded / e.total));
     gltf.scene.updateMatrixWorld(true);
 
@@ -223,6 +253,8 @@ export class Avatar {
     const bake = new THREE.Matrix4().makeScale(s, s, s)
       .multiply(new THREE.Matrix4().makeTranslation(-c.x, -box.min.y, -c.z));
 
+    const expressions = await fetch(url.replace(/joi-bust\.glb/, 'expressions.bin'))
+      .then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
     this.model = new THREE.Group();
     for (const m of meshes) {
       m.geometry.applyMatrix4(bake);
@@ -234,6 +266,7 @@ export class Avatar {
       m.onBeforeRender = (r, s, camera) => this.eyesInView(camera);
       this.model.add(m);
     }
+    this.addExpressions(meshes[0].geometry, expressions);
     this.scene.add(this.model);
     this.model.updateMatrixWorld(true);
 
@@ -312,6 +345,8 @@ export class Avatar {
           uniform vec2 uNeck;
           uniform mat4 uEarL, uEarR;
           uniform vec2 uShrug;   // how far each shoulder is raised
+          uniform float uExp[${EXPRESSIONS.length}];
+          ${EXPRESSIONS.map((n, i) => `attribute vec3 aExp${i};`).join(' ')}
           #ifdef USE_MAP
             uniform sampler2D map;
           #endif
@@ -416,6 +451,8 @@ export class Avatar {
             p.xy += w * (du * along + dv * dvv);
             p.z += w * dz;
             vMouth = vec3(s, vr + mix(-down, up, above), w);
+            // Facial expressions.
+            ${EXPRESSIONS.map((n, i) => `p += uExp[${i}] * aExp${i};`).join(' ')}
             transformed = mix(p, (uHead * vec4(p, 1.0)).xyz, headWeight(position));
           }`);
       shader.fragmentShader = shader.fragmentShader
@@ -556,7 +593,32 @@ export class Avatar {
     return g.now.lerp(g.goal, 0.35);
   }
 
-  // Gestures: 'nod', 'shake', 'tilt', 'wink', 'eyeroll' and 'shrug'.
+  // The expressions' shapes: for the vertices they move, a (dx, dy, dz) per
+  // expression in hundredths of a millimetre. Without the file she still works,
+  // just without expressions.
+  addExpressions(geometry, buf) {
+    const n = geometry.attributes.position.count;
+    const attrs = EXPRESSIONS.map(() => new Float32Array(n * 3));
+    try {
+      if (!buf) throw new Error('models/expressions.bin did not load');
+      const len = new DataView(buf).getUint32(0, true);
+      const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len)));
+      if (head.vertices !== n) throw new Error(`made for ${head.vertices} vertices, the bust has ${n}`);
+      const idx = new Uint32Array(buf, 4 + len, head.count);
+      const d = new Int16Array(buf, 4 + len + head.count * 4, head.count * head.names.length * 3);
+      const K = head.names.length;
+      head.names.forEach((name, k) => {
+        const a = attrs[EXPRESSIONS.indexOf(name)];
+        if (!a) return;
+        for (let j = 0; j < head.count; j++)
+          for (let c = 0; c < 3; c++) a[idx[j] * 3 + c] = d[(j * K + k) * 3 + c] * head.unit;
+      });
+    } catch (e) { console.warn('No facial expressions:', e.message); }
+    attrs.forEach((a, i) => geometry.setAttribute(`aExp${i}`, new THREE.BufferAttribute(a, 3)));
+  }
+
+  // Gestures: 'nod', 'shake', 'tilt', 'wink', 'eyeroll', 'shrug', and the
+  // expressions 'smile', 'grin', 'laugh', 'surprise', 'pout' and 'ooh'.
   gesture(name) {
     if (!GESTURES[name]) return;
     this.gestures.push({ name, start: this.now ?? 0, side: Math.random() < 0.5 ? -1 : 1 });
@@ -564,7 +626,8 @@ export class Avatar {
 
   // What the gestures playing now add up to.
   gestureState(t) {
-    const s = { nod: 0, turn: 0, tilt: 0, wink: [0, 0], shrug: [0, 0], gaze: null, smile: 0 };
+    const s = { nod: 0, turn: 0, tilt: 0, wink: [0, 0], shrug: [0, 0], gaze: null, ha: 1,
+      exp: Object.fromEntries(EXPRESSIONS.map((n) => [n, 0])) };
     this.gestures = this.gestures.filter((g) => {
       const x = t - g.start;
       if (x > GESTURES[g.name]) return false;
@@ -621,7 +684,17 @@ export class Avatar {
         Object.assign(g, emptyShape());
         g.jaw = 0.0095 * L; g.lift = 0.0018 * L;
       }
-      if (!this.held) g.wide = Math.max(g.wide, gs.smile);
+      // Expressions: their faces follow the gestures smoothly, and the
+      // open-mouthed ones open the mouth (no further than speech already does).
+      const ew = this.uniforms.uExp.value;
+      const dtE = Math.min(0.05, Math.max(0, t - (this.lastT ?? t)));
+      EXPRESSIONS.forEach((n, i) => { ew[i] += (gs.exp[n] - ew[i]) * (1 - Math.exp(-dtE / 0.06)); });
+      if (!this.held) EXPRESSIONS.forEach((n, i) => {
+        const o = EXPRESSION_MOUTH[n];
+        if (!o || ew[i] < 0.001) return;
+        const w = ew[i] * (n === 'laugh' ? gs.ha : 1);
+        for (const k in o) g[k] = Math.max(g[k], o[k] * w);
+      });
       // Muscles can't jump: follow the goal with a ~30 ms lag.
       const dt = Math.min(0.05, Math.max(0, t - (this.lastT ?? t)));
       this.lastT = t;
