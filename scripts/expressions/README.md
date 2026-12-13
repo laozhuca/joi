@@ -25,3 +25,14 @@ scripts read and write their intermediate files there.
    `transfer.py` and `render.py` hold the shared parts. `front2src.npy` maps the
    bust's front view onto the source portrait.
 6. `pack.py` writes the displacements to `public/models/expressions.bin`.
+
+## On the bald head (v12)
+
+`to_new_head.py` carries the displacements above (made for the old bust) over to
+the new head `public/models/joi-head.glb`. Both are in the same avatar space.
+Each new vertex is matched in its closed-mouth shape (`models/mouth.bin`) and
+takes a blend of the nearest old vertices' displacements. The matching is
+mostly in the front view, because the two surfaces differ by a few mm in
+depth. Two further rules:
+- the lips move alike at the line between them, so a smile doesn't part them;
+- the inside of the mouth follows the nearest lip, less the further back it is.
