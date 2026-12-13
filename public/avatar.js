@@ -57,6 +57,22 @@ const EYES = [
 ];
 const LID = [206, 162, 158];
 
+// GLSL for one eye: its frame and the depth of the skin around it at q.
+function eyeFrame(e) {
+  const ax = [e.outer[0] - e.inner[0], e.outer[1] - e.inner[1]];
+  const len = Math.hypot(...ax);
+  const dir = [ax[0] / len, ax[1] / len];
+  let n = [-dir[1], dir[0]];
+  if (n[1] < 0) n = [-n[0], -n[1]];
+  const [a, bx, by, xx, yy, xy] = e.surface.k.map(glsl);
+  return {
+    inner: vec2(e.inner),
+    shape: `${vec2(dir)}, ${vec2(n)}, ${glsl(len)}, ${glsl(e.up)}, ${glsl(e.down)}`,
+    skin: (q) => `(${a} + ${bx} * (${q}).x + ${by} * (${q}).y + ${xx} * (${q}).x * (${q}).x + ${yy} * (${q}).y * (${q}).y + ${xy} * (${q}).x * (${q}).y)`,
+    at: vec2(e.surface.at),
+  };
+}
+
 // The cat ears: where each joins the head and where its tip is.
 const EARS = [
   { base: [-0.135, 0.688, 0.03], tip: [-0.201, 0.764, 0.05] },
@@ -196,7 +212,10 @@ export class Avatar {
       float lens(float s) { return pow(max(1.0 - s * s, 0.0), 0.6); }
       // The upper and lower edges of the opening, measured from the lip line.
       float upperEdge(float s) { return (uMouth.y + 0.12 * uMouth.x) * lens(s); }
-      float lowerEdge(float s) { return -(uMouth.x - 0.0035 * uMouth2.y) * lens(s); }`;
+      float lowerEdge(float s) { return -(uMouth.x - 0.0035 * uMouth2.y) * lens(s); }
+      uniform float uBlink;  // 0 open .. 1 shut
+      // How high the lid edge rises at t (0 inner corner .. 1 outer corner).
+      float lidBump(float t) { return pow(sin(3.14159 * clamp((t + 0.06) / 1.12, 0.0, 1.0)), 0.6); }`;
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.uniforms);
       shader.vertexShader = shader.vertexShader
@@ -204,8 +223,49 @@ export class Avatar {
           uniform mat4 uHead;
           uniform vec2 uNeck;
           uniform mat4 uEarL, uEarR;
+          #ifdef USE_MAP
+            uniform sampler2D map;
+          #endif
           ${common}
           float headWeight(vec3 p) { return smoothstep(uNeck.x, uNeck.y, p.y); }
+          // Blinking moves the upper lid itself: the skin from the lid edge up to
+          // the crease slides down over the eyeball (which sits deeper), carrying
+          // the painted and the 3D eyelashes, and the skin above stretches to
+          // follow. The 3D lashes also roll forward, then down, as a real lid
+          // rolls over the eye. skinZ: the depth of the skin under p; hair: 1 for hair.
+          vec3 lashes(vec3 p, vec2 inner, vec2 dir, vec2 n, float len, float up, float down, float skinZ, float hair) {
+            if (uBlink < 0.001) return p;
+            vec2 q = p.xy - inner;
+            float t = dot(q, dir) / len;
+            if (t < -0.25 || t > 1.3) return p;
+            float h = dot(q, n);
+            float bump = lidBump(t);
+            float open = up * bump;
+            float rise = p.z - skinZ;           // how far the point stands out of the skin
+            // Only this face's skin and lashes move, not hair lying over it or the back of the head.
+            float mine = smoothstep(-0.009, -0.004, rise) * (1.0 - smoothstep(0.0095, 0.012, rise));
+            mine *= 1.0 - hair;
+            if (mine <= 0.0) return p;
+            // The lid's travel fades out a little beyond the corners, so the long
+            // lashes at the outer corner come along too.
+            float reach = pow(sin(3.14159 * clamp((t + 0.2) / 1.45, 0.0, 1.0)), 0.6);
+            // The lid skin moves only between the corners, easing to nothing at
+            // them so the skin beside the eye never tears.
+            float travel = (up + down * 0.95) * bump * uBlink * smoothstep(-0.02, 0.16, t) * (1.0 - smoothstep(0.86, 1.04, t));
+            // Its lashes go a little beyond the outer corner, where they are longest.
+            float lashTravel = (up + down * 0.95) * mix(bump, reach, step(0.5, t)) * uBlink;
+            float lid = smoothstep(open - 0.0012, open, h) * (1.0 - smoothstep(open + 0.006, open + 0.022, h));
+            lid *= mine;
+            vec2 xy = p.xy - n * travel * lid;
+            // The 3D lashes stand out of the lid near its edge.
+            float lash = smoothstep(0.0015, 0.003, rise) * (1.0 - smoothstep(open + 0.012, open + 0.016, h)) * smoothstep(open - 0.0012, open, h) * mine * smoothstep(-0.02, 0.12, t);
+            float th = uBlink * 1.6;
+            float dh = h - open, dz = rise;
+            float nh = dh * cos(th) - dz * sin(th);
+            float nz = dh * sin(th) + dz * cos(th);
+            vec2 lxy = p.xy + n * (open - lashTravel + nh - h);
+            return vec3(mix(xy, lxy, lash), mix(p.z, skinZ + nz, lash));
+          }
           // How much a point belongs to an ear: along the ear from its base to
           // its tip, and close to that line.
           float earWeight(vec3 p, vec3 base, vec3 tip) {
@@ -223,6 +283,13 @@ export class Avatar {
           {
             vec3 p = transformed;
             vRest = p;
+            float hair = 0.0;
+            #ifdef USE_MAP
+              // Her white hair is told apart from the pink lid skin by its colour.
+              vec3 hc = textureLod(map, vMapUv, 1.0).rgb;
+              hair = smoothstep(0.45, 0.6, min(hc.g, hc.b));
+            #endif
+            ${EYES.map((e) => { const f = eyeFrame(e); return `p = lashes(p, ${f.inner}, ${f.shape}, ${f.skin(`p.xy - ${f.at}`)}, hair);`; }).join('\n            ')}
             p = mix(p, (uEarL * vec4(p, 1.0)).xyz, ear0(position));
             p = mix(p, (uEarR * vec4(p, 1.0)).xyz, ear1(position));
             // Mouth coordinates: s along the corner-to-corner line, v across it.
@@ -269,8 +336,8 @@ export class Avatar {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
           ${common}
-          uniform float uBlink;
           float mouthInside = 0.0;
+          const bool USE_PAINTED_LID = false;
           float lidCover = 0.0;
           // One eyelid. q: the point from the inner corner; dir: towards the outer
           // corner; n: up; len: corner to corner; up/down: the lid edges' height;
@@ -279,7 +346,7 @@ export class Avatar {
             float t = dot(q, dir) / len;
             if (t < -0.07 || t > 1.07) return;
             float h = dot(q, n);
-            float bump = pow(sin(3.14159 * clamp((t + 0.06) / 1.12, 0.0, 1.0)), 0.6);
+            float bump = lidBump(t);
             float open = up * bump;                        // the lid edge when open
             float shut = -down * 0.95 * bump;              // closed: down to the lower lid
             float edge = mix(open, shut, b);
@@ -294,7 +361,7 @@ export class Avatar {
             // Lashes along the edge, their tips just below it.
             float lash = smoothstep(edge - 0.0008, edge - 0.0001, h) * (1.0 - smoothstep(edge + 0.0003, edge + 0.0009, h));
             vec3 c = mix(skin, vec3(0.03, 0.02, 0.025), lash * smoothstep(0.0, 0.3, b));
-            float k = max(inLid, lash * smoothstep(0.15, 0.5, b)) * smoothstep(0.0, 0.08, b);
+            float k = (USE_PAINTED_LID ? max(inLid, lash * smoothstep(0.15, 0.5, b)) : 0.0) * smoothstep(0.0, 0.08, b);
             col = mix(col, c, k);
             lidCover = max(lidCover, k);
           }`)
@@ -318,14 +385,8 @@ export class Avatar {
             if (b > 0.01 && vRest.z > 0.09) {
               float skinZ;
               ${EYES.map((e) => {
-                const ax = [e.outer[0] - e.inner[0], e.outer[1] - e.inner[1]];
-                const len = Math.hypot(...ax);
-                const dir = [ax[0] / len, ax[1] / len];
-                let n = [-dir[1], dir[0]];
-                if (n[1] < 0) n = [-n[0], -n[1]];
-                const [a, bx, by, xx, yy, xy] = e.surface.k.map(glsl);
-                const surf = `{ vec2 r = vRest.xy - ${vec2(e.surface.at)}; skinZ = ${a} + ${bx} * r.x + ${by} * r.y + ${xx} * r.x * r.x + ${yy} * r.y * r.y + ${xy} * r.x * r.y; }`;
-                return `${surf}\n              eyelid(vRest.xy - ${vec2(e.inner)}, ${vec2(dir)}, ${vec2(n)}, ${glsl(len)}, ${glsl(e.up)}, ${glsl(e.down)}, b, vRest.z > skinZ + 0.0035, diffuseColor.rgb);`;
+                const f = eyeFrame(e);
+                return `skinZ = ${f.skin(`vRest.xy - ${f.at}`)};\n              eyelid(vRest.xy - ${f.inner}, ${f.shape}, b, vRest.z > skinZ + 0.0035, diffuseColor.rgb);`;
               }).join('\n              ')}
             }
           }`)

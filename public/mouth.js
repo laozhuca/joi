@@ -7,8 +7,8 @@ import * as THREE from 'three';
 
 // Tooth widths from the middle outwards (central incisor, lateral incisor,
 // canine, two premolars), in relative units, and how long each one shows.
-const UPPER = [[10.2, 1.0], [7.6, 0.86], [7.6, 0.92], [6.6, 0.8], [6.0, 0.72]];
-const LOWER = [[5.4, 0.8], [5.9, 0.84], [6.8, 0.9], [6.8, 0.82], [6.6, 0.76]];
+const UPPER = [[13.5, 1.0], [10, 0.88], [9, 0.9], [8, 0.78]];
+const LOWER = [[8.5, 0.8], [9, 0.84], [9.5, 0.9], [9, 0.8]];
 
 // Paint a row of teeth on a canvas: gum along the root side, each tooth a soft
 // rounded shape with enamel shading, thin shadows in between, and the sides of
@@ -18,7 +18,7 @@ function paintRow(widths, lower) {
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d');
-  const gumH = H * 0.32;
+  const gumH = H * 0.22;
   // Gums, darker towards the back.
   g.fillStyle = '#b85a66';
   g.fillRect(0, 0, W, H);
@@ -146,9 +146,9 @@ export function buildMouth(m) {
   const toothMat = (map) => new THREE.MeshStandardMaterial({
     map, roughness: 0.3, metalness: 0, color: 0xd6d0cb,
   });
-  // Upper teeth: gum from 7 mm above the lip line down to the biting edge 4 mm below.
+  // Upper teeth: gum from 9 mm above the lip line down to the biting edge 5.5 mm below.
   const upper = new THREE.Mesh(
-    strip((s, f) => at(s, 0.007 - f * 0.0115, arch(s)), 0.95),
+    strip((s, f) => at(s, 0.009 - f * 0.0145, arch(s)), 0.95),
     toothMat(paintRow(UPPER, false)),
   );
   // Lower teeth: just behind the upper ones (a natural overbite), from 3 mm below
