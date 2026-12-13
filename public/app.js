@@ -8,10 +8,30 @@ let state = 'idle';
 
 const avatar = new Avatar($('avatar'));
 window.joi = { avatar };
-avatar.load().then(() => $('loading').remove()).catch((e) => {
-  console.error(e);
-  $('loading').textContent = 'Avatar not found — run `npm run avatar` to generate one with Meshy.';
-});
+// ---------------------------------------------------------------- loading bar
+// The avatar (~20 MB) and Joi's voice model (~90 MB) both download before she
+// can talk; the bar weighs each by its size.
+const loadState = { avatar: 0, voice: 0, avatarDone: false, voiceDone: false };
+function showLoad() {
+  if (!$('loader')) return;
+  const { avatar: a, voice: v } = loadState;
+  const pct = Math.round((a * 0.18 + v * 0.82) * 100);
+  $('loadbar').style.width = `${pct}%`;
+  $('loader').setAttribute('aria-valuenow', pct);
+  $('loadtext').textContent = !loadState.avatarDone ? `Loading Joi… ${pct}%`
+    : v < 1 ? `Loading Joi's voice… ${pct}%` : 'Warming up her voice…';
+  if (loadState.avatarDone && loadState.voiceDone) {
+    $('loadbar').style.width = '100%';
+    $('loader').classList.add('done');
+    setTimeout(() => $('loader').remove(), 700);
+  }
+}
+avatar.load(undefined, (f) => { loadState.avatar = f; showLoad(); })
+  .then(() => { loadState.avatar = 1; loadState.avatarDone = true; showLoad(); })
+  .catch((e) => {
+    console.error(e);
+    $('loadtext').textContent = "Joi's avatar couldn't load. Please reload the page.";
+  });
 
 function setState(s) {
   state = s;
@@ -31,22 +51,11 @@ function addMsg(role, text = '') {
 }
 
 // ---------------------------------------------------------------- voice out
-// Voices, best first:
-//   1. ElevenLabs through the local Node server, when it is configured
-//   2. Kokoro, a natural open voice model running in this browser (voice.js)
-//   3. the browser's built-in voice: while Kokoro loads, for replies that are
-//      not in English (Kokoro speaks English only), or if Kokoro fails
-const KOKORO_VOICES = [
-  ['af_heart', 'Heart — warm, American'],
-  ['af_bella', 'Bella — bright, American'],
-  ['af_nicole', 'Nicole — soft, American'],
-  ['af_sarah', 'Sarah — American'],
-  ['af_aoede', 'Aoede — American'],
-  ['af_kore', 'Kore — American'],
-  ['bf_emma', 'Emma — British'],
-  ['bf_isabella', 'Isabella — British'],
-];
-const VOICE_STORE = 'joi-voice-v2';
+// Joi speaks with Kokoro's "Heart" voice, a natural open voice model running in
+// this browser (voice.js); on the local server, ElevenLabs takes over when it is
+// configured. There is no robotic fallback: if a sentence can't be voiced (Kokoro
+// speaks English only, or it failed to load), Joi answers in text alone.
+const VOICE = 'af_heart'; // Kokoro's "Heart": warm, American
 const latin = (text) => !/[^\u0000-ɏ -⁯€]/.test(text);
 
 class Speaker {
@@ -59,46 +68,15 @@ class Speaker {
     this.gen = 0;
     this.kokoro = { state: 'off', worker: null, pending: new Map(), next: 0 };
     fetch('api/tts/status').then((r) => r.json()).then((j) => { this.useServerTTS = j.enabled; }).catch(() => {});
-    this.buildVoiceMenu();
-    speechSynthesis.onvoiceschanged = () => this.buildVoiceMenu();
-    if (this.choice().startsWith('kokoro:')) this.startKokoro();
-  }
-
-  choice() { return $('voice').value || localStorage.getItem(VOICE_STORE) || 'kokoro:af_heart'; }
-
-  buildVoiceMenu() {
-    const sel = $('voice');
-    const current = sel.value || localStorage.getItem(VOICE_STORE) || 'kokoro:af_heart';
-    sel.innerHTML = '';
-    const group = (label, items) => {
-      const g = document.createElement('optgroup');
-      g.label = label;
-      for (const [value, text] of items) {
-        const o = document.createElement('option');
-        o.value = value; o.textContent = text;
-        g.append(o);
-      }
-      sel.append(g);
-    };
-    group('Natural (Kokoro, runs in your browser)', KOKORO_VOICES.map(([id, label]) => [`kokoro:${id}`, label]));
-    const builtIn = speechSynthesis.getVoices().filter((v) => v.lang.startsWith('en'));
-    if (builtIn.length) group('Built-in', builtIn.map((v) => [`browser:${v.name}`, `${v.name} (${v.lang})`]));
-    sel.value = [...sel.options].some((o) => o.value === current) ? current : 'kokoro:af_heart';
-    sel.onchange = () => {
-      localStorage.setItem(VOICE_STORE, sel.value);
-      if (sel.value.startsWith('kokoro:')) this.startKokoro();
-      this.showVoiceStatus();
-    };
-    this.showVoiceStatus();
+    this.startKokoro();
   }
 
   showVoiceStatus(text) {
-    const el = $('voicestatus');
-    if (text !== undefined) { el.textContent = text; return; }
-    const k = this.kokoro.state;
-    el.textContent = !this.choice().startsWith('kokoro:') ? ''
-      : k === 'ready' ? '' : k === 'failed' ? 'Natural voice unavailable; using the built-in voice.'
-      : 'Loading the natural voice… (built-in voice until then)';
+    if (!text) return;
+    const el = document.createElement('div');
+    el.className = 'msg error';
+    el.textContent = text;
+    log.append(el);
   }
 
   // Load Kokoro in the background; until it is ready, the built-in voice speaks.
@@ -110,12 +88,12 @@ class Speaker {
     k.state = 'loading';
     k.worker.onmessage = ({ data }) => {
       if (typeof data.progress === 'number') {
-        this.showVoiceStatus(`Loading the natural voice… ${Math.round(data.progress * 100)}%`);
+        loadState.voice = Math.min(data.progress, 0.99); showLoad();
       } else if (data.ready) {
-        k.state = 'ready'; this.showVoiceStatus();
+        k.state = 'ready';
+        loadState.voice = 1; loadState.voiceDone = true; showLoad();
       } else if (data.failed) {
-        console.warn('Kokoro failed to load:', data.failed);
-        k.state = 'failed'; k.worker.terminate(); this.showVoiceStatus();
+        this.voiceFailed(data.failed);
       } else if (k.pending.has(data.id)) {
         const { resolve, reject } = k.pending.get(data.id);
         k.pending.delete(data.id);
@@ -123,12 +101,21 @@ class Speaker {
       }
     };
     k.worker.onerror = (e) => {
-      console.warn('Kokoro worker error', e.message);
-      k.state = 'failed'; this.showVoiceStatus();
+      this.voiceFailed(e.message);
       for (const { reject } of k.pending.values()) reject(new Error('voice worker failed'));
       k.pending.clear();
     };
     k.worker.postMessage({ load: true });
+  }
+
+  voiceFailed(why) {
+    console.warn("Joi's voice failed to load:", why);
+    const k = this.kokoro;
+    if (k.state === 'failed') return;
+    k.state = 'failed';
+    k.worker?.terminate();
+    loadState.voiceDone = true; showLoad();
+    this.showVoiceStatus("Joi's voice couldn't load in this browser, so she'll answer in text. Reloading the page may help.");
   }
 
   async kokoroAudio(text, voice) {
@@ -154,12 +141,9 @@ class Speaker {
   // Audio for each sentence starts generating as soon as the sentence is
   // queued, so the next one is ready while the current one plays.
   say(text) {
-    const choice = this.choice();
     let audio = null;
     if (this.useServerTTS) audio = this.elevenLabsAudio(text);
-    else if (choice.startsWith('kokoro:') && this.kokoro.state === 'ready' && latin(text)) {
-      audio = this.kokoroAudio(text, choice.slice(7));
-    }
+    else if (this.kokoro.state === 'ready' && latin(text)) audio = this.kokoroAudio(text, VOICE);
     audio?.catch(() => {}); // handled when played
     this.queue.push({ text, audio });
     if (!this.busy) this.next();
@@ -168,7 +152,6 @@ class Speaker {
   stop() {
     this.gen++;
     this.queue = [];
-    speechSynthesis.cancel();
     try { this.source?.stop(); } catch {}
     this.busy = false;
     avatar.setLevel(0);
@@ -184,12 +167,9 @@ class Speaker {
       if (item.audio) {
         const buf = await item.audio;
         if (gen === this.gen) await this.playBuffer(buf);
-      } else {
-        await this.playBrowser(item.text);
       }
     } catch (e) {
-      console.warn('voice failed, using the built-in voice', e);
-      if (gen === this.gen) await this.playBrowser(item.text).catch(() => {});
+      console.warn('this sentence could not be voiced; it stays as text', e);
     }
     if (gen === this.gen) this.next();
   }
@@ -217,41 +197,6 @@ class Speaker {
     await new Promise((res) => { src.onended = res; src.start(); });
     cancelAnimationFrame(raf);
     avatar.setLevel(0);
-  }
-
-  // The built-in voice the visitor picked, or a female English one.
-  browserVoice() {
-    const voices = speechSynthesis.getVoices();
-    const choice = this.choice();
-    if (choice.startsWith('browser:')) {
-      const v = voices.find((x) => x.name === choice.slice(8));
-      if (v) return v;
-    }
-    const female = /female|samantha|victoria|karen|moira|tessa|zira|aria|jenny|libby|sonia|google uk english female|google us english/i;
-    return voices.find((v) => v.lang.startsWith('en') && female.test(v.name)) || null;
-  }
-
-  // Browser speech synthesis gives no audio stream, so simulate syllables
-  // from word-boundary events plus a natural flutter.
-  playBrowser(text) {
-    return new Promise((resolve) => {
-      const u = new SpeechSynthesisUtterance(text);
-      const v = latin(text) ? this.browserVoice() : null; // other languages: the browser picks
-      if (v) u.voice = v;
-      u.rate = 1.02; u.pitch = 1.1;
-      let pulse = 0, timer;
-      u.onboundary = () => { pulse = 1; };
-      u.onstart = () => {
-        timer = setInterval(() => {
-          pulse *= 0.8;
-          const flutter = 0.35 + 0.35 * Math.abs(Math.sin(performance.now() / 70)) * Math.random();
-          avatar.setLevel(Math.min(1, flutter + pulse * 0.4));
-        }, 50);
-      };
-      const done = () => { clearInterval(timer); avatar.setLevel(0); resolve(); };
-      u.onend = done; u.onerror = done;
-      speechSynthesis.speak(u);
-    });
   }
 }
 const speaker = new Speaker();

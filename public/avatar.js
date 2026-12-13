@@ -55,9 +55,15 @@ export class Avatar {
     if (this.frame) this.frame();
   }
 
-  async load(url = 'models/avatar.glb') {
+  // onProgress(0..1) covers both downloads: the character and its idle clip.
+  async load(url = 'models/avatar.glb', onProgress = () => {}) {
     const loader = new GLTFLoader();
-    const gltf = await loader.loadAsync(url);
+    const part = [0, 0];
+    const track = (i) => (e) => {
+      if (e.total) { part[i] = e.loaded / e.total; onProgress((part[0] + part[1]) / 2); }
+    };
+    const idleFile = loader.loadAsync('models/anim-idle.glb', track(1)).catch(() => null);
+    const gltf = await loader.loadAsync(url, track(0));
     this.model = gltf.scene;
     this.scene.add(this.model);
 
@@ -89,8 +95,8 @@ export class Avatar {
 
     this.mixer = new THREE.AnimationMixer(this.model);
     try {
-      const idle = await loader.loadAsync('models/anim-idle.glb');
-      const clip = idle.animations[0];
+      const idle = await idleFile;
+      const clip = idle?.animations[0];
       if (clip) {
         // Keep the body idle but let Joi's head stay on the user (procedural).
         const skip = new Set([this.bones.head?.name, this.bones.neck?.name, this.bones.jaw?.name]);

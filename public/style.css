@@ -7,7 +7,16 @@ html, body { margin: 0; height: 100%; background: radial-gradient(ellipse at 30%
   font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
 #stage { position: fixed; inset: 0; }
 #avatar { width: 100%; height: 100%; display: block; }
-#loading { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); color: var(--muted); }
+#loader { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center;
+  background: radial-gradient(ellipse at 30% 20%, #2a2140 0%, var(--bg) 60%); transition: opacity .6s; }
+#loader.done { opacity: 0; pointer-events: none; }
+.loader-box { width: min(360px, 80vw); text-align: center; }
+.loader-box h2 { margin: 0 0 18px; font-size: 34px; letter-spacing: .06em;
+  background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.bar { height: 8px; border-radius: 99px; background: #2a2540; overflow: hidden; }
+#loadbar { height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .3s; }
+#loadtext { margin: 12px 0 4px; color: var(--text); font-size: 14px; }
+.loader-box small { color: var(--muted); font-size: 12px; }
 #panel { position: fixed; right: 24px; top: 24px; bottom: 24px; width: min(420px, calc(100vw - 48px));
   display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 18px;
   background: var(--panel); backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.07); }
@@ -35,8 +44,6 @@ h1 { margin: 0; font-size: 22px; letter-spacing: 0.04em;
 #textform input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid #3a3452; background: #1a1727; color: var(--text); }
 #textform button { padding: 0 14px; border-radius: 10px; border: none; background: #3a3452; color: var(--text); cursor: pointer; }
 #options { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
-#options select { max-width: 240px; background: #1a1727; color: var(--text); border: 1px solid #3a3452; border-radius: 6px; }
 @media (max-width: 760px) {
   #panel { top: auto; height: 52vh; right: 12px; left: 12px; bottom: 12px; width: auto; }
 }
-#voicestatus { font-size: 12px; color: var(--muted); min-height: 1em; }

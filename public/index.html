@@ -17,7 +17,15 @@
 <body>
   <div id="stage">
     <canvas id="avatar"></canvas>
-    <div id="loading">Waking Joi up…</div>
+  </div>
+
+  <div id="loader" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <div class="loader-box">
+      <h2>Joi</h2>
+      <div class="bar"><div id="loadbar"></div></div>
+      <p id="loadtext">Loading Joi…</p>
+      <small>The first visit downloads about 110 MB; after that it loads from your browser's cache.</small>
+    </div>
   </div>
 
   <main id="panel">
@@ -42,8 +50,6 @@
 
     <div id="options">
       <label><input type="checkbox" id="handsfree" checked /> Hands-free (listen again after Joi speaks)</label>
-      <label>Voice <select id="voice"></select></label>
-      <span id="voicestatus"></span>
     </div>
   </main>
 
