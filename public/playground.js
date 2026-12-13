@@ -160,8 +160,17 @@ function renderPanel() {
     const box = row.querySelector('input[type=checkbox]');
     box.addEventListener('change', () => { p.shown = box.checked; apply(); });
     const col = row.querySelector('input[type=color]');
+    let before = p.color;
+    col.addEventListener('click', () => { before = p.color; });
     col.addEventListener('input', () => recolour(k, col.value));
-    col.addEventListener('change', () => save());
+    col.addEventListener('change', () => {
+      if (col.value === before) return;
+      const old = partsCopy();
+      old[k].color = before;
+      pushUndo({ label: `recolour “${p.name}”`, parts: old, target });
+      before = col.value;
+      save();
+    });
     const name = row.querySelector('.name');
     name.addEventListener('click', () => pick(k));
     name.addEventListener('dblclick', () => rename(k));
@@ -196,10 +205,38 @@ function recolour(k, color) {
   rows[k].querySelector('.sw').style.background = color;
 }
 
-// Changes to the list of parts are undone by restoring a snapshot.
+// Undo: each step keeps the list of parts as it was before (when that
+// changed) and the triangles that changed part, as [triangle, old part, ...].
+// The steps are kept in this browser with the edits, so they last a reload.
+const UNDO_STORE = `${STORE}-undo`;
 const undoStack = [];
-const snapshot = () => ({ parts: parts.map((p) => ({ ...p })), labels: Uint8Array.from(labels), target });
-function pushUndo(entry) { undoStack.push(entry); if (undoStack.length > 100) undoStack.shift(); }
+const undoBtn = document.getElementById('undo');
+const partsCopy = () => parts.map(({ name, color, gone }) => ({ name, color, shown: true, gone }));
+const step = (label) => ({ label, parts: partsCopy(), target });
+function pushUndo(entry) {
+  undoStack.push(entry);
+  if (undoStack.length > 100) undoStack.shift();
+  storeUndo();
+}
+function storeUndo() {
+  try {
+    let text = JSON.stringify(undoStack);
+    while (text.length > 2_000_000 && undoStack.length > 1) { undoStack.shift(); text = JSON.stringify(undoStack); }
+    if (undoStack.length) localStorage.setItem(UNDO_STORE, text); else localStorage.removeItem(UNDO_STORE);
+  } catch { /* the steps then last until the page is closed */ }
+  const last = undoStack[undoStack.length - 1];
+  undoBtn.disabled = !last;
+  undoBtn.textContent = last ? `Undo ${last.label}` : 'Undo';
+  undoBtn.title = last ? `Undo ${last.label} (Ctrl+Z)` : 'Nothing to undo';
+}
+try {
+  const kept = JSON.parse(localStorage.getItem(UNDO_STORE) || '[]');
+  const ok = (e) => e && typeof e.label === 'string' && Number.isInteger(e.target)
+    && (!e.changes || (Array.isArray(e.changes) && e.changes.every((v) => Number.isInteger(v) && v >= 0 && v < nTri)))
+    && (!e.parts || Array.isArray(e.parts));
+  if (Array.isArray(kept) && kept.every(ok)) undoStack.push(...kept);
+} catch { /* no steps kept */ }
+storeUndo();
 
 // A small name box in the panel (pages in some frames may not use prompt()).
 const nameForm = document.getElementById('name-form');
@@ -224,7 +261,7 @@ document.getElementById('name-cancel').onclick = () => { nameForm.hidden = true;
 function rename(k) {
   askName(parts[k].name, 'Rename', (name) => {
     if (name === parts[k].name) return;
-    pushUndo(snapshot());
+    pushUndo(step(`rename “${parts[k].name}”`));
     parts[k].name = name;
     renderPanel(); save();
   });
@@ -236,7 +273,7 @@ function newPart() {
 function createPart(name) {
   const used = new Set(parts.filter((p) => !p.gone).map((p) => p.color.toLowerCase()));
   const color = PALETTE.find((c) => !used.has(c)) ?? `#${new THREE.Color().setHSL(Math.random(), 0.7, 0.6).getHexString()}`;
-  pushUndo(snapshot());
+  pushUndo(step(`new part “${name}”`));
   parts.push({ name, color, shown: true, gone: false });
   rebuild();
   pick(parts.length - 1);
@@ -265,9 +302,12 @@ function merge(name) {
   const ks = ticked();
   if (ks.length < 2) return;
   const into = ks.includes(target) ? target : ks[0];
-  pushUndo(snapshot());
+  const entry = step(`merge of ${ks.length} parts`);
   const from = new Set(ks.filter((k) => k !== into));
-  for (let f = 0; f < nTri; f++) if (from.has(labels[f])) labels[f] = into;
+  const changes = [];
+  for (let f = 0; f < nTri; f++) if (from.has(labels[f])) { changes.push(f, labels[f]); labels[f] = into; }
+  entry.changes = changes;
+  pushUndo(entry);
   for (const k of from) parts[k].gone = true;
   if (name) parts[into].name = name;
   parts[into].shown = true;
@@ -409,7 +449,10 @@ canvas.addEventListener('pointermove', (ev) => {
 });
 function endStroke() {
   if (!stroke) return;
-  if (stroke.size) { pushUndo({ paint: stroke }); save(); }
+  if (stroke.size) {
+    pushUndo({ label: `painting into “${parts[target].name}”`, target, changes: [...stroke].flat() });
+    save();
+  }
   stroke = null;
 }
 canvas.addEventListener('pointerup', endStroke);
@@ -419,14 +462,16 @@ canvas.addEventListener('pointerleave', () => { if (!stroke) ring.visible = fals
 function undo() {
   const s = undoStack.pop();
   if (!s) return;
-  if (s.paint) for (const [f, old] of s.paint) labels[f] = old;
-  else {
-    parts = s.parts;
-    labels.set(s.labels);
-    target = s.target;
+  const ch = s.changes ?? [];
+  for (let i = 0; i < ch.length; i += 2) labels[ch[i]] = ch[i + 1];
+  if (s.parts) {
+    parts = s.parts.map((p, k) => ({ ...p, shown: parts[k]?.shown ?? true }));
     parts.forEach((p, k) => { if (meshes[k]) meshes[k].userData.tinted.color.set(p.color); });
   }
-  rebuild(); apply(); renderPanel(); save();
+  target = parts[s.target] && !parts[s.target].gone ? s.target : parts.findIndex((p) => !p.gone);
+  if (paint.checked && !parts[target].shown) parts[target].shown = true;
+  storeUndo();
+  rebuild(); apply(); renderPanel(); save(); showStatus();
 }
 function save() {
   const sameParts = parts.length === originalParts.length
@@ -444,7 +489,7 @@ function save() {
   } catch { /* storage full or off: edits last until the page is closed */ }
   showStatus();
 }
-document.getElementById('undo').onclick = undo;
+undoBtn.onclick = undo;
 const resetBtn = document.getElementById('reset');
 let resetArmed = null;
 resetBtn.onclick = () => {
@@ -454,7 +499,10 @@ resetBtn.onclick = () => {
     return;
   }
   clearTimeout(resetArmed); resetArmed = null; resetBtn.textContent = 'Reset';
-  pushUndo(snapshot());
+  const entry = step('reset');
+  entry.changes = [];
+  for (let f = 0; f < nTri; f++) if (labels[f] !== original[f]) entry.changes.push(f, labels[f]);
+  pushUndo(entry);
   parts.forEach((p, k) => { if (meshes[k]) meshes[k].userData.count = 0; });
   parts = fresh();
   labels.set(original);
@@ -527,6 +575,7 @@ function load(list, lab) {
   labels.set(lab);
   parts.forEach((p, k) => { if (meshes[k]) meshes[k].userData.tinted.color.set(p.color); });
   undoStack.length = 0;
+  storeUndo();
   target = 0;
   rebuild(); apply(); renderPanel(); save();
 }
