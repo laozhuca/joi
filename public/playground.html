@@ -44,15 +44,24 @@
     select { flex: 1; min-width: 0; background: #34343f; color: inherit; border: 0; border-radius: 6px; padding: 4px; }
     .sw { cursor: pointer; position: relative; }
     .sw input[type=color] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; padding: 0; border: 0; cursor: pointer; }
-    #paint-box.on { color: #ffd166; }
+    .pb { flex: none; width: 30px; height: 26px; padding: 0; display: grid; place-items: center; background: transparent; color: #8d8a99; }
+    .pb:hover { background: #3a3a48; color: #e8e6ef; }
+    .pb.on { background: #ffd166; color: #16161c; }
+    .pb svg { width: 16px; height: 16px; }
+    #paint-panel { background: #2b2b38; border: 1px solid #ffd166; border-radius: 8px; padding: 4px 8px; margin: 2px 0 6px; max-width: 280px; }
+    #paint-panel .hint { margin: 0 0 4px; }
   </style>
 </head>
 <body>
   <canvas id="view"></canvas>
   <div id="panel">
     <h1>Face segments</h1>
-    <div class="hint">Tick to show a part. Click a name to choose it (✎), double-click to rename it, click its colour to change it. To merge parts, tick only them (All off, then tick) and click Merge.</div>
+    <div class="hint">Tick to show a part. Click a name to choose it (✎), double-click to rename it, click its colour to change it, click the brush to paint into it. To merge parts, tick only them (All off, then tick) and click Merge.</div>
     <div id="segs"></div>
+    <div id="paint-panel" hidden>
+      <div class="row" style="align-items:center">Brush <input type="range" id="brush" min="0" max="20" step="0.5" value="3" /> <span id="brush-mm">3 mm</span></div>
+      <div class="hint">Click or drag on the head to move what is under the brush into the part marked ✎. Only parts that are shown get repainted, so hide a part to protect it. Brush 0 takes one triangle. While painting, right-drag turns the head.</div>
+    </div>
     <div class="row"><button id="all">All on</button><button id="none">All off</button></div>
     <div class="row"><button id="new">New part</button><button id="rename">Rename ✎</button></div>
     <form class="row" id="name-form" hidden><input id="name-input" maxlength="60" autocomplete="off" /><button id="name-ok" type="submit">OK</button><button id="name-cancel" type="button">Cancel</button></form>
@@ -67,9 +76,6 @@
     <label><input type="checkbox" id="wire" /> Wireframe</label>
     <label><input type="checkbox" id="rest-ghost" /> Show switched-off parts faintly</label>
     <hr />
-    <label id="paint-box"><input type="checkbox" id="paint" /> Paint mode (P)</label>
-    <div class="row" style="align-items:center">Brush <input type="range" id="brush" min="0" max="20" step="0.5" value="3" /> <span id="brush-mm">3 mm</span></div>
-    <div class="hint">Click or drag on the head to move what is under the brush into the part marked ✎. Only parts that are shown get repainted, so hide a part to protect it. Brush 0 takes one triangle. While painting, right-drag turns the head.</div>
     <div class="row"><button id="undo">Undo (Ctrl+Z)</button><button id="reset">Reset</button></div>
     <div class="row"><button id="save" hidden>Save for Claude</button><button id="download">Download files</button></div>
     <div class="hint" id="save-note"></div>

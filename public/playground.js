@@ -41,7 +41,8 @@ addEventListener('resize', resize);
 resize();
 
 const status = document.getElementById('status');
-const paint = document.getElementById('paint');
+const paint = { checked: false }; // painting into the ✎ part (its row's brush button, or P)
+const paintPanel = document.getElementById('paint-panel');
 const brush = document.getElementById('brush');
 const brushMm = document.getElementById('brush-mm');
 const [gltf, original, originalParts] = await Promise.all([
@@ -144,13 +145,18 @@ let rows = [];
 let target = 0;
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 function renderPanel() {
+  segs.after(paintPanel);
   segs.textContent = '';
   counts = []; boxes = []; rows = [];
   parts.forEach((p, k) => {
     if (p.gone) return;
     const row = document.createElement('div');
     row.className = 'seg';
-    row.innerHTML = `<input type="checkbox" ${p.shown ? 'checked' : ''} /><span class="sw" style="background:${p.color}" title="Change colour"><input type="color" value="${p.color}" /></span><span class="name" title="Click to choose, double-click to rename">${esc(p.name)}</span><span class="count"></span>`;
+    row.innerHTML = `<input type="checkbox" ${p.shown ? 'checked' : ''} /><span class="sw" style="background:${p.color}" title="Change colour"><input type="color" value="${p.color}" /></span><span class="name" title="Click to choose, double-click to rename">${esc(p.name)}</span><span class="count"></span><button class="pb" title="Paint into this part (P)" aria-label="Paint into ${esc(p.name)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.4 2.6a2 2 0 0 1 2.9 2.9L11 15.8 8.2 13Z"/><path d="M7 14c-1.7 0-3 1.3-3 3 0 1.3-.7 2.4-2 3 3.5 1 7 .3 8-3 .2-.6 0-1.3-.4-1.8Z"/></svg></button>`;
+    row.querySelector('.pb').addEventListener('click', () => {
+      if (paint.checked && target === k) setPaint(false);
+      else { if (target !== k) pick(k); setPaint(true); }
+    });
     const box = row.querySelector('input[type=checkbox]');
     box.addEventListener('change', () => { p.shown = box.checked; apply(); });
     const col = row.querySelector('input[type=color]');
@@ -166,6 +172,7 @@ function renderPanel() {
     segs.appendChild(row);
   });
   rows.forEach((r, i) => r?.classList.toggle('target', i === target));
+  placePaintPanel();
   mergeForm.hidden = true;
   updateMerge();
 }
@@ -315,16 +322,21 @@ const dot = new THREE.Mesh(new THREE.CircleGeometry(1, 16), ring.material);
 dot.renderOrder = 10;
 ring.add(dot);
 
+// The brush panel drops down under the part being painted into.
+function placePaintPanel() {
+  rows.forEach((r, i) => r?.querySelector('.pb')?.classList.toggle('on', paint.checked && i === target));
+  paintPanel.hidden = !paint.checked || !rows[target];
+  if (!paintPanel.hidden) rows[target].after(paintPanel);
+}
 function setPaint(on) {
   paint.checked = on;
-  document.getElementById('paint-box').classList.toggle('on', on);
+  placePaintPanel();
   controls.mouseButtons.LEFT = on ? null : THREE.MOUSE.ROTATE;
   controls.mouseButtons.RIGHT = on ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
   canvas.style.cursor = on ? 'crosshair' : '';
   if (!on) ring.visible = false;
   showStatus();
 }
-paint.addEventListener('change', () => setPaint(paint.checked));
 brush.addEventListener('input', () => { brushMm.textContent = `${brush.value} mm`; });
 
 const raycaster = new THREE.Raycaster();
