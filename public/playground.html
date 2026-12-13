@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Joi: face segments</title>
+  <meta name="claude:search" content="A 3D playground of a stylised bald head split into coloured parts such as eyes, lips, nose, cheeks, jaw, ears and neck. Each part can be shown or hidden, painted onto the surface with a mouse brush, created, renamed, recoloured and merged, and the result saved. Similar to a mesh segmentation or face-region labelling tool." />
   <script type="importmap">
     {
       "imports": {
@@ -32,6 +33,9 @@
     .seg.target .name::after { content: '  ✎'; color: #c9c6d6; }
     .hint { color: #8d8a99; font-size: 12px; margin: 2px 0 6px; max-width: 240px; }
     input[type=range] { flex: 1; }
+    [hidden] { display: none !important; }
+    #name-input { flex: 2; min-width: 0; background: #23232c; color: inherit; border: 1px solid #555566; border-radius: 6px; padding: 4px 6px; font: inherit; }
+    #save { background: #2d6a4f; } #save:hover { background: #357a5b; }
     select { flex: 1; min-width: 0; background: #34343f; color: inherit; border: 0; border-radius: 6px; padding: 4px; }
     .sw { cursor: pointer; position: relative; }
     .sw input[type=color] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; padding: 0; border: 0; cursor: pointer; }
@@ -46,6 +50,7 @@
     <div id="segs"></div>
     <div class="row"><button id="all">All on</button><button id="none">All off</button></div>
     <div class="row"><button id="new">New part</button><button id="rename">Rename ✎</button></div>
+    <form class="row" id="name-form" hidden><input id="name-input" maxlength="60" autocomplete="off" /><button id="name-ok" type="submit">OK</button><button id="name-cancel" type="button">Cancel</button></form>
     <div class="row" style="align-items:center">Merge <select id="merge-from"></select> into ✎</div>
     <div class="row"><button id="merge">Merge</button></div>
     <hr />
@@ -57,7 +62,8 @@
     <div class="row" style="align-items:center">Brush <input type="range" id="brush" min="0" max="20" step="0.5" value="3" /> <span id="brush-mm">3 mm</span></div>
     <div class="hint">Click or drag on the head to move what is under the brush into the part marked ✎. Only parts that are shown get repainted, so hide a part to protect it. Brush 0 takes one triangle. While painting, right-drag turns the head.</div>
     <div class="row"><button id="undo">Undo (Ctrl+Z)</button><button id="reset">Reset</button></div>
-    <div class="row"><button id="download">Download segments.bin + .json</button></div>
+    <div class="row"><button id="save" hidden>Save for Claude</button><button id="download">Download files</button></div>
+    <div class="hint" id="save-note"></div>
   </div>
   <div id="status">Loading the head…</div>
   <script type="module" src="./playground.js"></script>

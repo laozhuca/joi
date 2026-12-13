@@ -45,8 +45,12 @@ const paint = document.getElementById('paint');
 const brush = document.getElementById('brush');
 const brushMm = document.getElementById('brush-mm');
 const [gltf, original, originalParts] = await Promise.all([
-  new GLTFLoader().loadAsync('./models/joi-head.glb'),
-  fetch('./models/segments.bin').then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)),
+  // (the claude.ai copy of this page names its own head model url, and has
+  // the labels as base64 text, since it cannot serve .glb or .bin files)
+  new GLTFLoader().loadAsync(window.JOI_HEAD_URL ?? './models/joi-head.glb'),
+  window.JOI_LABELS_B64_URL
+    ? fetch(window.JOI_LABELS_B64_URL).then((r) => r.text()).then((t) => Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)))
+    : fetch('./models/segments.bin').then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)),
   fetch('./models/segments.json').then((r) => r.json()).then((j) => j.segments),
 ]);
 let head;
@@ -181,19 +185,41 @@ const undoStack = [];
 const snapshot = () => ({ parts: parts.map((p) => ({ ...p })), labels: Uint8Array.from(labels), target });
 function pushUndo(entry) { undoStack.push(entry); if (undoStack.length > 100) undoStack.shift(); }
 
+// A small name box in the panel (pages in some frames may not use prompt()).
+const nameForm = document.getElementById('name-form');
+const nameInput = document.getElementById('name-input');
+let onName = null;
+function askName(value, ok, done) {
+  nameInput.value = value;
+  document.getElementById('name-ok').textContent = ok;
+  onName = done;
+  nameForm.hidden = false;
+  nameInput.focus();
+  nameInput.select();
+}
+nameForm.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const name = nameInput.value.trim();
+  nameForm.hidden = true;
+  if (name && onName) onName(name);
+  onName = null;
+});
+document.getElementById('name-cancel').onclick = () => { nameForm.hidden = true; onName = null; };
 function rename(k) {
-  const name = prompt('New name for this part:', parts[k].name)?.trim();
-  if (!name || name === parts[k].name) return;
-  pushUndo(snapshot());
-  parts[k].name = name;
-  renderPanel(); save();
+  askName(parts[k].name, 'Rename', (name) => {
+    if (name === parts[k].name) return;
+    pushUndo(snapshot());
+    parts[k].name = name;
+    renderPanel(); save();
+  });
 }
 function newPart() {
+  if (parts.length >= 255) { status.textContent = 'There can be at most 255 parts.'; return; }
+  askName(`Part ${parts.filter((p) => !p.gone).length + 1}`, 'Create', createPart);
+}
+function createPart(name) {
   const used = new Set(parts.filter((p) => !p.gone).map((p) => p.color.toLowerCase()));
   const color = PALETTE.find((c) => !used.has(c)) ?? `#${new THREE.Color().setHSL(Math.random(), 0.7, 0.6).getHexString()}`;
-  const name = prompt('Name of the new part:', `Part ${parts.filter((p) => !p.gone).length + 1}`)?.trim();
-  if (!name) return;
-  if (parts.length >= 255) { alert('There can be at most 255 parts.'); return; }
   pushUndo(snapshot());
   parts.push({ name, color, shown: true, gone: false });
   rebuild();
@@ -360,6 +386,7 @@ function save() {
     && parts.every((p, k) => !p.gone && p.name === originalParts[k].name && p.color === originalParts[k].color);
   const sameLabels = labels.every((v, i) => v === original[i]);
   try {
+    localStorage.removeItem(`${STORE}-saved`); // edited since the last Save for Claude
     if (sameParts && sameLabels) { localStorage.removeItem(STORE); localStorage.removeItem(STORE_PARTS); }
     else {
       let bin = '';
@@ -371,8 +398,15 @@ function save() {
   showStatus();
 }
 document.getElementById('undo').onclick = undo;
-document.getElementById('reset').onclick = () => {
-  if (!confirm('Throw away all your changes (painting, new, renamed and merged parts) and go back to the original segments?')) return;
+const resetBtn = document.getElementById('reset');
+let resetArmed = null;
+resetBtn.onclick = () => {
+  if (!resetArmed) {
+    resetBtn.textContent = 'Sure? Click again';
+    resetArmed = setTimeout(() => { resetArmed = null; resetBtn.textContent = 'Reset'; }, 4000);
+    return;
+  }
+  clearTimeout(resetArmed); resetArmed = null; resetBtn.textContent = 'Reset';
   pushUndo(snapshot());
   parts.forEach((p, k) => { if (meshes[k]) meshes[k].userData.count = 0; });
   parts = fresh();
@@ -382,22 +416,100 @@ document.getElementById('reset').onclick = () => {
   rebuild(); apply(); renderPanel(); save();
 };
 
-// Download: parts numbered afresh without the merged-away ones.
-function download(name, data, type) {
+// The edits as files: parts numbered afresh without the merged-away ones.
+function exportFiles() {
+  const keep = parts.map((p, k) => k).filter((k) => !parts[k].gone);
+  const remap = new Uint8Array(256);
+  keep.forEach((k, i) => { remap[k] = i; });
+  const bin = labels.map((v) => remap[v]);
+  const json = { segments: keep.map((k) => ({ name: parts[k].name, color: parts[k].color })) };
+  return { bin, json };
+}
+let downloads = null;
+async function download(name, data, type) {
+  if (downloads) { await downloads.save({ filename: name, data: new Blob([data], { type }) }); return; }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([data], { type }));
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-document.getElementById('download').onclick = () => {
-  const keep = parts.map((p, k) => k).filter((k) => !parts[k].gone);
-  const remap = new Uint8Array(256);
-  keep.forEach((k, i) => { remap[k] = i; });
-  download('segments.bin', labels.map((v) => remap[v]), 'application/octet-stream');
-  const json = { segments: keep.map((k) => ({ name: parts[k].name, color: parts[k].color })) };
-  setTimeout(() => download('segments.json', `${JSON.stringify(json, null, 1)}\n`, 'application/json'), 300);
+document.getElementById('download').onclick = async () => {
+  const { bin, json } = exportFiles();
+  try {
+    await download('segments.bin', bin, 'application/octet-stream');
+    await new Promise((r) => setTimeout(r, 300));
+    await download('segments.json', `${JSON.stringify(json, null, 1)}\n`, 'application/json');
+  } catch { status.textContent = 'The download was not saved.'; }
 };
+
+// Save for Claude: on the claude.ai copy of this page, the edits go to the
+// page's database (document segmentation/current), where Claude can read them:
+// the parts' names and colours, and the labels gzipped and base64'd.
+const saveBtn = document.getElementById('save');
+const saveNote = document.getElementById('save-note');
+const DOC = 'segmentation/current';
+let db = null;
+async function gz(bytes, mode) {
+  const s = new Blob([bytes]).stream().pipeThrough(mode === 'in' ? new DecompressionStream('gzip') : new CompressionStream('gzip'));
+  return new Uint8Array(await new Response(s).arrayBuffer());
+}
+const toB64 = (u8) => { let t = ''; for (let i = 0; i < u8.length; i += 0x8000) t += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(t); };
+const fromB64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+const clock = (t) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+saveBtn.onclick = async () => {
+  if (!db) return;
+  saveBtn.disabled = true;
+  saveNote.textContent = 'Saving…';
+  try {
+    const { bin, json } = exportFiles();
+    const savedAt = Date.now();
+    await db.doc(DOC).set({
+      triangles: nTri, parts: json.segments, labels: toB64(await gz(bin)), encoding: 'gzip+base64, one byte per triangle', savedAt,
+    });
+    try { localStorage.setItem(`${STORE}-saved`, String(savedAt)); } catch { /* fine */ }
+    saveNote.textContent = `Saved ${clock(savedAt)}. Claude can read it now.`;
+  } catch (e) {
+    saveNote.textContent = `Not saved: ${e?.message ?? e}`;
+  }
+  saveBtn.disabled = false;
+};
+// Take a saved segmentation as the current one.
+function load(list, lab) {
+  parts = list.map((p) => ({ name: String(p.name), color: String(p.color), shown: true, gone: false }));
+  labels.set(lab);
+  parts.forEach((p, k) => { if (meshes[k]) meshes[k].userData.tinted.color.set(p.color); });
+  undoStack.length = 0;
+  target = 0;
+  rebuild(); apply(); renderPanel(); save();
+}
+if (!window.claude?.use) {
+  saveNote.textContent = 'To save edits where Claude can read them, use the claude.ai copy of this page.';
+} else {
+  window.claude.use('downloads').then((d) => { downloads = d; }).catch(() => {});
+  window.claude.use('db').then(async (d) => {
+    if (!d) return;
+    db = d;
+    saveBtn.hidden = false;
+    try {
+      const snap = await db.doc(DOC).get();
+      if (!snap.exists) { saveNote.textContent = 'Nothing saved for Claude yet.'; return; }
+      const v = snap.data();
+      let unsaved = false;
+      try { unsaved = !!localStorage.getItem(STORE) && Number(localStorage.getItem(`${STORE}-saved`) || 0) !== v.savedAt; } catch { /* fine */ }
+      if (unsaved) {
+        saveNote.textContent = `Last saved ${clock(v.savedAt)}. This browser has newer edits: Save to keep them.`;
+        return;
+      }
+      const lab = await gz(fromB64(v.labels), 'in');
+      if (lab.length === nTri && Array.isArray(v.parts) && lab.every((x) => x < v.parts.length)) {
+        load(v.parts, lab);
+        try { localStorage.setItem(`${STORE}-saved`, String(v.savedAt)); } catch { /* fine */ }
+        saveNote.textContent = `Showing what was saved ${clock(v.savedAt)}.`;
+      }
+    } catch { saveNote.textContent = 'Could not read what was saved.'; }
+  }).catch(() => {});
+}
 addEventListener('keydown', (ev) => {
   if (ev.target instanceof HTMLSelectElement) return;
   if (ev.target instanceof HTMLInputElement && !['checkbox', 'range'].includes(ev.target.type)) return;
@@ -421,5 +533,5 @@ renderer.setAnimationLoop(() => {
 // For tests: the meshes and the editing helpers.
 window.playground = {
   meshes, get boxes() { return boxes; }, apply, camera, controls, renderer, scene, labels, get parts() { return parts; },
-  pick, setPaint, undo, brush, merge, mergeFrom,
+  pick, setPaint, undo, brush, merge, mergeFrom, createPart,
 };
