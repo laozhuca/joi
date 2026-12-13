@@ -54,6 +54,8 @@ The first run asks for an OpenRouter key and stores it in Secret Manager as `JOI
 
 `npm run build:pages` builds a static copy into `dist/`. `.github/workflows/pages.yml` rebuilds it on every push to `main` and publishes it to the `gh-pages` branch. ElevenLabs voices need the local Node server, so the Pages site uses the browser's built-in voices.
 
+The segment playground is at `playground.html` (https://laozhuca.github.io/joi/playground.html): the bald open-mouth head split into eyeballs, eyelids, teeth, lips, inside of the mouth, skin round the mouth, nose, forehead and temples, with a switch for each part.
+
 ## The avatar (Meshy AI)
 
 | File | What it is |
@@ -87,6 +89,7 @@ public/lipsync.js         IPA sounds -> mouth shapes over time
 public/eyes.js            eyeballs and upper eyelashes (Meshy models in models/parts) and eyelids
 public/models/kokoro/     Kokoro-82M (8-bit) with a durations output
 public/avatar.js          three.js scene, Meshy avatar, talking animation
+public/playground.html    face segment playground (playground.js, models/segments.bin)
 scripts/generate-avatar.mjs  Meshy pipeline
 scripts/rebuild/          the bald head, hair cut-out, eyes and mouth closing shape (Python)
 scripts/expressions/      facial expressions

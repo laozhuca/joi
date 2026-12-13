@@ -22,3 +22,7 @@ from a work folder, they read and write their intermediate files there).
   - `close4.py`: pushes any of the inside that still reaches the closed surface back behind it.
   - `pack_mouth.py`: writes the file.
   - `measure_mouth.py`: measures `MOUTH` in `avatar.js`.
+- `segment.py`: labels every triangle of `joi-head.glb` with a part of the face
+  (eyeballs, eyelids, teeth, upper and lower lip, inside of the mouth, skin
+  round the mouth, nose, forehead, temples) and writes
+  `public/models/segments.bin`, one byte per triangle, for `playground.html`.
