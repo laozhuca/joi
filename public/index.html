@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Joi — voice companion</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="avatar"></canvas>
+    <div id="loading">Waking Joi up…</div>
+  </div>
+
+  <main id="panel">
+    <header>
+      <h1>Joi</h1>
+      <span id="status" class="status idle">idle</span>
+    </header>
+
+    <div id="log" aria-live="polite"></div>
+
+    <div id="interim"></div>
+
+    <div id="controls">
+      <button id="mic" class="mic" title="Tap to talk (Space)" aria-label="Talk">
+        <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg>
+      </button>
+      <form id="textform">
+        <input id="text" autocomplete="off" placeholder="…or type a message" />
+        <button type="submit">Send</button>
+      </form>
+    </div>
+
+    <div id="options">
+      <label><input type="checkbox" id="handsfree" checked /> Hands-free (listen again after Joi speaks)</label>
+      <label>Voice <select id="voice"></select></label>
+    </div>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
