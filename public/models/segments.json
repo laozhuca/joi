@@ -1,84 +1,84 @@
 {
  "segments": [
   {
-   "name": "Eyeball Right",
-   "color": "#4aa8ff"
+   "color": "#4aa8ff",
+   "name": "Eyeball Right"
   },
   {
-   "name": "Eyelid Left",
-   "color": "#b36bff"
+   "color": "#b36bff",
+   "name": "Eyelid Left"
   },
   {
-   "name": "Teeth",
-   "color": "#ffffff"
+   "color": "#ffffff",
+   "name": "Teeth"
   },
   {
-   "name": "Upper lip",
-   "color": "#ff4d6d"
+   "color": "#ff4d6d",
+   "name": "Upper lip"
   },
   {
-   "name": "Lower lip",
-   "color": "#ff9f1c"
+   "color": "#ff9f1c",
+   "name": "Lower lip"
   },
   {
-   "name": "Inside the mouth",
-   "color": "#713d7f"
+   "color": "#713d7f",
+   "name": "Inside the mouth"
   },
   {
-   "name": "Nose",
-   "color": "#ffd166"
+   "color": "#ffd166",
+   "name": "Nose"
   },
   {
-   "name": "Face",
-   "color": "#00bbf9"
+   "color": "#00bbf9",
+   "name": "Face"
   },
   {
-   "name": "Chin",
-   "color": "#8ac926"
+   "color": "#8ac926",
+   "name": "Chin"
   },
   {
-   "name": "Ears",
-   "color": "#c77dff"
+   "color": "#c77dff",
+   "name": "Ears"
   },
   {
-   "name": "Head",
-   "color": "#8d99ae"
+   "color": "#8d99ae",
+   "name": "Head"
   },
   {
-   "name": "Neck",
-   "color": "#e9c46a"
+   "color": "#e9c46a",
+   "name": "Neck"
   },
   {
-   "name": "Shirt and shoulders",
-   "color": "#d8dde6"
+   "color": "#d8dde6",
+   "name": "Shirt and shoulders"
   },
   {
-   "name": "Eyeball Left",
-   "color": "#e63946"
+   "color": "#e63946",
+   "name": "Eyeball Left"
   },
   {
-   "name": "Eyelid Right",
-   "color": "#2a9d8f"
+   "color": "#2a9d8f",
+   "name": "Eyelid Right"
   },
   {
-   "name": "Mouth",
-   "color": "#f72585"
+   "color": "#f72585",
+   "name": "Mouth"
   },
   {
-   "name": "Eye Left",
-   "color": "#7209b7"
+   "color": "#7209b7",
+   "name": "Eye Left"
   },
   {
-   "name": "Eye Right",
-   "color": "#4361ee"
+   "color": "#4361ee",
+   "name": "Eye Right"
   },
   {
-   "name": "Upper lip Inside",
-   "color": "#80ed99"
+   "color": "#80ed99",
+   "name": "Upper lip Inside"
   },
   {
-   "name": "Lower lip Inside",
-   "color": "#0516ff"
+   "color": "#0516ff",
+   "name": "Lower lip Inside"
   }
  ]
 }

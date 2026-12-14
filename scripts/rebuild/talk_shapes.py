@@ -112,7 +112,8 @@ for rnd in range(4):
 # face round the mouth, the lips, mouth skin and chin land on it by the rules
 # (lips on lips, wet insides on their insides or lips, or nowhere), the skull
 # stays, and the move is one more Gaussian fit on top of the lips' seam.
-tgt = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'targets', 'closed-meshy-aligned.npz')
+TARGET = os.environ.get('JOI_CLOSED_TARGET', 'shut')       # targets/<TARGET>-meshy-aligned.npz
+tgt = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'targets', TARGET + '-meshy-aligned.npz')
 if os.path.exists(tgt):
   from scipy.spatial import cKDTree
   z = np.load(tgt); TV, TF = z['V'].astype(float), z['F']
@@ -130,23 +131,20 @@ if os.path.exists(tgt):
   # only the outer lips, the mouth's skin and the chin aim at it (the wet
   # insides follow), and the Gaussians stop at end_mm: the target's shape,
   # not its triangle-level noise
-  labels = R.label_target(TV, TF, SV)
+  # the target's parts: as painted in the segments playground (its closed
+  # model), else guessed from the nearest head triangles
+  tlab = os.path.join(MODELS, TARGET + '-segments.bin')
+  labels = np.fromfile(tlab, np.uint8) if os.path.exists(tlab) else R.label_target(TV, TF, SV)
+  assert len(labels) == len(TF)
   aim = part('Upper lip', 'Lower lip', 'Mouth', 'Chin')
-  lx = SV[upL | loL, 0]; mx = (lx.max() + lx.min()) / 2; hx = (lx.max() - lx.min()) / 2
   # only the inside of the mouth is tucked: pulling the lips' wet insides back
   # too folds the lip corners in
   tuck = part('Inside the mouth') & ~upL & ~loL & ~teeth
   Dt = np.zeros_like(V)
-  for rnd, end in enumerate((12, 8, 6)):   # finer than 6 mm folds the lip corners
+  for rnd, end in enumerate((12, 8, 6)):   # finer than 6 mm creases the lip corners
     Pm, ok, van = R.match(SV + Dt, TV, TF, labels)
     conf = np.zeros(len(V)); conf[aim & ok] = 1
     Pm[anchors] = SV[anchors]; conf[anchors] = 1; conf[teeth] = 0
-    # at the corners the lips keep the shape they closed into on the seam
-    # (Meshy's corners open into a slot under the upper lip)
-    cx = np.clip((np.abs(SV[:, 0] - mx) / hx - 0.65) / 0.25, 0, 1)
-    hold = aim & (cx > 0)
-    Pm[hold] = (1 - cx[hold, None]) * Pm[hold] + cx[hold, None] * (SV + Dt * (1 - cx[:, None]))[hold]
-    conf[hold] = np.maximum(conf[hold], cx[hold])
     # the lips stay shut: both dry/wet lines held on the seam halfway between them
     cu, cl = curve(upL, SV + Dt), curve(loL, SV + Dt)
     for m in (upL, loL):

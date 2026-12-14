@@ -187,7 +187,7 @@ const turnAbout = (deg) => new THREE.Matrix4().makeTranslation(HINGE.x, HINGE.y,
 // The shapes are added in the head's own (open) pose; then each moving vertex
 // turns about the hinge by its jaw weight times (jaw - OPEN), and the lower
 // teeth turn by the jaw angle.
-let colourMode = 'fade';   // own: the head's texture; fade: closed-mouth colours as the lips close; meshy: Meshy's retexture only
+let colourMode = 'own';   // own: the head's texture; fade: closed-mouth colours as the lips close; meshy: Meshy's retexture only
 const pos = geo.attributes.position.array, nor = geo.attributes.normal.array;
 const names = T.h.shapes;
 function pose(p) {
