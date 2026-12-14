@@ -4,20 +4,22 @@
 // colours, in that order. Parts can be shown or hidden, painted with the mouse,
 // created, renamed, recoloured and merged. Edits are kept in this browser
 // (localStorage) and can be downloaded as a new segments.bin and .json.
-// A second model, the closed mouth (models/closed-head.glb, Meshy's, placed
-// on her head; parts in models/closed-segments.bin, made by
-// scripts/rebuild/closed_segments.py), is edited the same way, with its own
-// edits and its own save.
+// Two more models, Meshy's closed mouths placed on her head (closed: lips
+// parted; shut: fully shut; models/<name>-head.glb, parts in
+// models/<name>-segments.bin, made by scripts/rebuild/closed_segments.py), are
+// edited the same way, each with its own edits and its own save.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const MODEL_STORE = 'joi-playground-model';
 let MODEL = 'open';
-try { if (localStorage.getItem(MODEL_STORE) === 'closed') MODEL = 'closed'; } catch { /* fine */ }
-const CLOSED = MODEL === 'closed';
-const STORE = CLOSED ? 'joi-playground-segments-closed' : 'joi-playground-segments';
-const STORE_PARTS = CLOSED ? 'joi-playground-parts-closed' : 'joi-playground-parts';
+try { const m = localStorage.getItem(MODEL_STORE); if (m === 'closed' || m === 'shut') MODEL = m; } catch { /* fine */ }
+const CLOSED = MODEL !== 'open';
+// the closed models' files and stores are named after them (closed, shut)
+const STORE = CLOSED ? `joi-playground-segments-${MODEL}` : 'joi-playground-segments';
+const STORE_PARTS = CLOSED ? `joi-playground-parts-${MODEL}` : 'joi-playground-parts';
+const URLS = (window.JOI_MODEL_URLS ?? {})[MODEL] ?? {};
 {
   const sel = document.getElementById('model');
   sel.value = MODEL;
@@ -61,10 +63,10 @@ const brushMm = document.getElementById('brush-mm');
 const [gltf, original, originalParts] = await Promise.all([
   // (the claude.ai copy of this page names its own head model url, and has
   // the labels as base64 text, since it cannot serve .glb or .bin files)
-  new GLTFLoader().loadAsync(CLOSED ? (window.JOI_CLOSED_HEAD_URL ?? './models/closed-head.glb') : (window.JOI_HEAD_URL ?? './models/joi-head.glb')),
-  (CLOSED ? window.JOI_CLOSED_LABELS_B64_URL : window.JOI_LABELS_B64_URL)
-    ? fetch(CLOSED ? window.JOI_CLOSED_LABELS_B64_URL : window.JOI_LABELS_B64_URL).then((r) => r.text()).then((t) => Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)))
-    : fetch(CLOSED ? './models/closed-segments.bin' : './models/segments.bin').then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)),
+  new GLTFLoader().loadAsync(CLOSED ? (URLS.head ?? `./models/${MODEL}-head.glb`) : (window.JOI_HEAD_URL ?? './models/joi-head.glb')),
+  (CLOSED ? URLS.labels : window.JOI_LABELS_B64_URL)
+    ? fetch(CLOSED ? URLS.labels : window.JOI_LABELS_B64_URL).then((r) => r.text()).then((t) => Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)))
+    : fetch(CLOSED ? `./models/${MODEL}-segments.bin` : './models/segments.bin').then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)),
   fetch('./models/segments.json').then((r) => r.json()).then((j) => j.segments),
 ]);
 let head;
@@ -566,9 +568,9 @@ async function download(name, data, type) {
 document.getElementById('download').onclick = async () => {
   const { bin, json } = exportFiles();
   try {
-    await download(CLOSED ? 'closed-segments.bin' : 'segments.bin', bin, 'application/octet-stream');
+    await download(CLOSED ? `${MODEL}-segments.bin` : 'segments.bin', bin, 'application/octet-stream');
     await new Promise((r) => setTimeout(r, 300));
-    await download(CLOSED ? 'closed-segments.json' : 'segments.json', `${JSON.stringify(json, null, 1)}\n`, 'application/json');
+    await download(CLOSED ? `${MODEL}-segments.json` : 'segments.json', `${JSON.stringify(json, null, 1)}\n`, 'application/json');
   } catch { status.textContent = 'The download was not saved.'; }
 };
 
@@ -577,11 +579,11 @@ document.getElementById('download').onclick = async () => {
 // the parts' names and colours, and the labels gzipped and base64'd.
 const saveBtn = document.getElementById('save');
 const saveNote = document.getElementById('save-note');
-const DOC = CLOSED ? 'segmentation/closed' : 'segmentation/current';
+const DOC = CLOSED ? `segmentation/${MODEL}` : 'segmentation/current';
 // The edits as they are in the page (merged parts kept as gone, so the
 // undo steps still fit) and the undo steps, so undo works in a later visit
 // or another browser after Save.
-const HISTORY = CLOSED ? 'segmentation/closed-history' : 'segmentation/history';
+const HISTORY = CLOSED ? `segmentation/${MODEL}-history` : 'segmentation/history';
 const enc = new TextEncoder(), dec = new TextDecoder();
 let db = null;
 async function gz(bytes, mode) {
