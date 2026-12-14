@@ -33,8 +33,9 @@ from a work folder, they read and write their intermediate files there).
 - `morph_rules.py`: applies the morph rules in `public/models/morph-rules.json`
   to the head's vertices. Lips, teeth, the inside of the mouth, each eyelid and
   each eyeball may only land on the same part of a target shape; every other
-  part may land on any of those other parts. Teeth and the inside of the mouth
-  may vanish (map to nothing). Each part has an elasticity: how far it may move
+  part may land on any of those other parts. Teeth, the inside of the mouth
+  and the insides of the lips may vanish (map to nothing), as when the mouth
+  is closed. Each part has an elasticity: how far it may move
   in a face morph (`reach_mm`) and the smallest bend it takes (`stiff_mm`), from
   the head (most rigid) through ears and nose (a twitch), face (medium), eyes,
   to the skin round the mouth (most elastic); chin and neck stretch between the

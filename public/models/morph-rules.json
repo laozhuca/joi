@@ -37,7 +37,9 @@
  "free_parts_note": "Every part not in lock_groups is free: it may land on any free part of a target, but never on a locked one.",
  "may_vanish": [
   "Teeth",
-  "Inside the mouth"
+  "Inside the mouth",
+  "Upper lip Inside",
+  "Lower lip Inside"
  ],
  "parts": {
   "Head": {
@@ -167,7 +169,7 @@
   "Eyeballs": "Rigid: the painted eyeballs never stretch. The eyes look around by turning the separate 3D eyeballs.",
   "Shirt and shoulders": "Not in your list: kept still, the anchor the neck stretches from (the shrug still lifts the shoulders).",
   "Lips, inside the mouth, eyelids": "Not given an elasticity in your list: as elastic as the skin they sit in (mouth, eyes). Lips and the inside of the mouth reach 40 mm because closing the open mouth moves the lower lip about 38 mm.",
-  "Lips inside": "The wet inner side of each lip (from the dry/wet line inwards). It may land on its own part or on the same lip (upper on upper, lower on lower), so the wet line can roll out onto the lip; the lips themselves stay on their own part. As elastic as the lips."
+  "Lips inside": "The wet inner side of each lip (from the dry/wet line inwards). It may land on its own part or on the same lip (upper on upper, lower on lower), so the wet line can roll out onto the lip; the lips themselves stay on their own part. As elastic as the lips. Like the inside of the mouth, they may vanish (map to nothing) when the mouth is closed: pressed together behind the seam, the wet sides need not land anywhere on a target."
  },
  "teeth": {
   "rule": "The head's Teeth triangles are hidden and never morphed. The teeth are the separate denture models/parts/teeth.glb, placed by the setup file: the upper row is fixed to the skull, the lower row only turns about the jaw hinge (rotation and translation, never a change of shape).",
