@@ -132,21 +132,46 @@ if os.path.exists(tgt):
   # not its triangle-level noise
   labels = R.label_target(TV, TF, SV)
   aim = part('Upper lip', 'Lower lip', 'Mouth', 'Chin')
+  lx = SV[upL | loL, 0]; mx = (lx.max() + lx.min()) / 2; hx = (lx.max() - lx.min()) / 2
+  # only the inside of the mouth is tucked: pulling the lips' wet insides back
+  # too folds the lip corners in
+  tuck = part('Inside the mouth') & ~upL & ~loL & ~teeth
   Dt = np.zeros_like(V)
-  for rnd, end in enumerate((12, 8, 5, 4)):
+  for rnd, end in enumerate((12, 8, 6)):   # finer than 6 mm folds the lip corners
     Pm, ok, van = R.match(SV + Dt, TV, TF, labels)
     conf = np.zeros(len(V)); conf[aim & ok] = 1
     Pm[anchors] = SV[anchors]; conf[anchors] = 1; conf[teeth] = 0
+    # at the corners the lips keep the shape they closed into on the seam
+    # (Meshy's corners open into a slot under the upper lip)
+    cx = np.clip((np.abs(SV[:, 0] - mx) / hx - 0.65) / 0.25, 0, 1)
+    hold = aim & (cx > 0)
+    Pm[hold] = (1 - cx[hold, None]) * Pm[hold] + cx[hold, None] * (SV + Dt * (1 - cx[:, None]))[hold]
+    conf[hold] = np.maximum(conf[hold], cx[hold])
     # the lips stay shut: both dry/wet lines held on the seam halfway between them
     cu, cl = curve(upL, SV + Dt), curve(loL, SV + Dt)
     for m in (upL, loL):
       Pm[m] = (SV + Dt)[m]; Pm[m, 1], Pm[m, 2] = seam((SV + Dt)[m, 0]); conf[m] = 1
+    # the inside of the mouth stays tucked behind the seam (at the corners
+    # it would poke out past the lips)
+    Pn = SV + Dt; sy, sz = seam(Pn[:, 0])
+    out_front = tuck & (Pn[:, 2] > sz - 0.002)
+    Pm[out_front] = Pn[out_front]; Pm[out_front, 2] = sz[out_front] - 0.002; conf[out_front] = 1
     Dt = Dt + R.elastic_fit(SV + Dt, Pm, conf, name='closed target', log=lambda *_: None, end_mm=end, limit=False)
+  # last: anything of the inside still in front of the seam is pushed back
+  for _ in range(3):
+    Pn = SV + Dt; sy, sz = seam(Pn[:, 0])
+    out_front = tuck & (Pn[:, 2] > sz - 0.002)
+    if not out_front.any(): break
+    Pm = Pn.copy(); conf = np.zeros(len(V)); Pm[out_front, 2] = sz[out_front] - 0.002; conf[out_front] = 1
+    keep = (upL | loL | part('Upper lip', 'Lower lip', 'Mouth', 'Chin') | anchors) & ~out_front; conf[keep] = 1
+    Dt = Dt + R.elastic_fit(SV + Dt, Pm, conf, name='tuck', log=lambda *_: None, end_mm=1.5, limit=False)
+  Pn = SV + Dt; sy, sz = seam(Pn[:, 0])
+  print('  inside of the mouth in front of the lips\' seam: %d vertices' % (tuck & (Pn[:, 2] > sz)).sum())
   Dt = R.limit(Dt)
   cu, cl = curve(upL, SV + Dt), curve(loL, SV + Dt)
   print('  the lines are then %.2f mm apart at most (they stay shut)' % (np.abs(np.r_[np.interp(np.linspace(-0.02, 0.02, 41), cu[0], cu[1]) - np.interp(np.linspace(-0.02, 0.02, 41), cl[0], cl[1])]).max() * 1000))
   miss = np.linalg.norm(SV + Dt - Pm, axis=1)[conf > 0] * 1000
-  print('  morphed onto it: still off median %.2f mm, p95 %.2f mm (shape only, Gaussians down to 4 mm)' % (np.median(miss), np.percentile(miss, 95)))
+  print('  morphed onto it: still off median %.2f mm, p95 %.2f mm (shape only, Gaussians down to 6 mm)' % (np.median(miss), np.percentile(miss, 95)))
   print('  %d wet-lip vertices would map to nothing (pressed together)' % (van & part('Upper lip Inside', 'Lower lip Inside')).sum())
   L = L + Dt
 L[teeth] = 0
