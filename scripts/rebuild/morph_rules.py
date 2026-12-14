@@ -1,0 +1,275 @@
+# Morph rules: how each part of the head (public/models/segments.*) may move
+# when the head is morphed into a new shape. The rules themselves are in
+# public/models/morph-rules.json; this applies them to the head's vertices.
+#
+#   R = Rules()                       # the head, its parts and the rules
+#   R.vpart, R.reach, R.stiff          # per vertex: part, reach (m), stiffness (m)
+#   R.head_follow                      # per vertex: 1 turns with the head, 0 stays
+#   T = R.label_target(TV, TF, SV)     # parts of a target mesh (TV, TF), from the
+#                                      # head placed on it at SV
+#   P, ok, vanish = R.match(SV, TV, TF, T)   # where each vertex may land
+#   D = R.elastic_fit(SV, P, conf)     # move the head there, part by part
+#   R.check(D, gone)                   # report what breaks the rules
+#
+# Run it to see the rules per part and check the shapes already made:
+#   python3 scripts/rebuild/morph_rules.py
+import json, os, struct, sys
+import numpy as np
+import scipy.sparse as sp
+from scipy.sparse.linalg import spsolve
+from scipy.spatial import cKDTree
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+MODELS = os.path.join(ROOT, 'public', 'models')
+
+
+def load_head():
+  import trimesh
+  s = trimesh.load(os.path.join(MODELS, 'joi-head.glb'), process=False)
+  g = list(s.geometry.values())[0]
+  return np.asarray(g.vertices, float), np.asarray(g.faces)
+
+
+class Rules:
+  def __init__(self, V=None, F=None):
+    if V is None: V, F = load_head()
+    self.V, self.F = V, F
+    n = len(V)
+    self.rules = json.load(open(os.path.join(MODELS, 'morph-rules.json')))
+    self.names = [s['name'] for s in json.load(open(os.path.join(MODELS, 'segments.json')))['segments']]
+    self.tri = np.frombuffer(open(os.path.join(MODELS, 'segments.bin'), 'rb').read(), np.uint8).astype(int)
+    assert len(self.tri) == len(F), 'segments.bin does not match the head'
+    missing = [p for p in self.names if p not in self.rules['parts']]
+    assert not missing, 'parts without rules: %s' % missing
+    P = len(self.names)
+    rule = [self.rules['parts'][p] for p in self.names]
+    self.locked = np.array([p in self.rules['lock_groups'] for p in self.names])
+    self.may_vanish = np.array([p in self.rules['may_vanish'] for p in self.names])
+    # allowed[a, b]: a vertex of part a may land on part b of a target
+    A = np.zeros((P, P), bool)
+    for a, p in enumerate(self.names):
+      if self.locked[a]: A[a, [self.names.index(q) for q in self.rules['lock_groups'][p]]] = True
+      else: A[a, ~self.locked] = True
+    self.allowed = A
+    # A vertex's parts: those of its triangles. It belongs to the part most of
+    # them have; on a border with a locked part it belongs to the locked one
+    # (a lip's edge stays the lip's edge).
+    cnt = np.zeros((n, P), np.int32)
+    for k in range(3): np.add.at(cnt, (F[:, k], self.tri), 1)
+    self.vparts = cnt > 0
+    lockcnt = np.where(self.locked[None], cnt, 0)
+    self.vpart = np.where(lockcnt.max(1) > 0, lockcnt.argmax(1), cnt.argmax(1))
+    # where a vertex may land: any part its own triangles' parts may land on
+    self.vallowed = (self.vparts.astype(np.int32) @ A.astype(np.int32)) > 0
+    # elasticity per vertex, averaged over its triangles, then eased over a
+    # few rings so it does not jump at part borders (locked parts keep theirs)
+    el = np.array([r['elasticity'] for r in rule]); reach = np.array([r['reach_mm'] for r in rule]) / 1000
+    stiff = np.array([r['stiff_mm'] for r in rule]) / 1000
+    w = cnt / cnt.sum(1, keepdims=True)
+    self.adj = self._adjacency()
+    self.elasticity = self._ease(w @ el, 3)
+    self.reach = self._ease(w @ reach, 3)
+    self.stiff = self._ease(w @ stiff, 3)
+    for arr, base in ((self.elasticity, el), (self.reach, reach), (self.stiff, stiff)):
+      inl = self.locked[self.vpart] & (cnt[np.arange(n), self.vpart] == cnt.sum(1))
+      arr[inl] = base[self.vpart[inl]]
+    self.head_follow = self._head_follow([r['head_motion'] for r in rule], cnt)
+
+  def _adjacency(self):
+    """Which vertices are neighbours on the surface. The head's vertices are
+    split along its texture seams, so copies at the same place count as one
+    (they are neighbours of each other and of each other's neighbours)."""
+    F = self.F; n = len(self.V)
+    _, weld = np.unique(np.round(self.V / 1e-6).astype(np.int64), axis=0, return_inverse=True)
+    weld = weld.ravel(); self.weld = weld
+    m = weld.max() + 1
+    Fw = weld[F]
+    i = np.r_[Fw[:, 0], Fw[:, 1], Fw[:, 2]]; j = np.r_[Fw[:, 1], Fw[:, 2], Fw[:, 0]]
+    Aw = sp.coo_matrix((np.ones(len(i)), (i, j)), shape=(m, m)).tocsr()
+    Aw = ((Aw + Aw.T) > 0).astype(float)
+    P = sp.csr_matrix((np.ones(n), (np.arange(n), weld)), shape=(n, m))   # vertex -> welded
+    A = (P @ Aw @ P.T).tocsr()
+    A.setdiag(0); A.eliminate_zeros()
+    return (A > 0).astype(float)
+
+  def _ease(self, x, rounds):
+    deg = np.asarray(self.adj.sum(1)).ravel()
+    for _ in range(rounds): x = 0.5 * x + 0.5 * (self.adj @ x) / np.maximum(deg, 1)
+    return x
+
+  def _head_follow(self, motion, cnt):
+    """1 where the vertex turns with the head, 0 where it stays still, and in
+    between on the parts that stretch (chin, neck): a smooth (harmonic) blend
+    over the surface, weighted by edge length."""
+    n = len(self.V)
+    motion = np.array(motion)
+    has = lambda m: (cnt[:, motion == m] > 0).any(1) if (motion == m).any() else np.zeros(n, bool)
+    still, stretch = has('still'), has('stretch')
+    rigid = ~still & ~stretch
+    fixed = still | rigid
+    val = np.where(rigid, 1.0, 0.0)
+    free = np.nonzero(~fixed)[0]
+    if not len(free): return val
+    A = self.adj.tocoo()
+    L = np.linalg.norm(self.V[A.row] - self.V[A.col], axis=1)
+    W = sp.csr_matrix((1 / np.maximum(L, 1e-5), (A.row, A.col)), shape=(n, n))
+    D = np.asarray(W.sum(1)).ravel()
+    Lap = sp.diags(D) - W
+    fx = np.nonzero(fixed)[0]
+    rhs = -Lap[free][:, fx] @ val[fx]
+    val[free] = spsolve(Lap[free][:, free].tocsc(), rhs)
+    return np.clip(val, 0, 1)
+
+  # ---- morphing to a target mesh -------------------------------------------
+  def label_target(self, TV, TF, SV=None):
+    """The parts of a target mesh's triangles: each takes the part of the
+    nearest head triangle, the head being placed at SV (its vertices moved
+    onto the target, roughly; default: where they are)."""
+    SV = self.V if SV is None else SV
+    sc = SV[self.F].mean(1); tc = TV[TF].mean(1)
+    _, k = cKDTree(sc).query(tc)
+    return self.tri[k]
+
+  def match(self, SV, TV, TF, tparts, max_gap=0.003):
+    """Where each head vertex (at SV) lands on the target: the closest point
+    on the target triangles its parts may land on. Returns the points, ok
+    (a place was found within max_gap of the nearest allowed surface's... any
+    distance for parts that may not vanish), and vanish: vertices of parts
+    that may vanish with no allowed surface within max_gap (they map to
+    nothing: tuck or hide them)."""
+    n = len(SV); out = SV.copy(); dist = np.full(n, np.inf)
+    # one query per distinct set of allowed parts
+    keys = {}
+    for v, row in enumerate(self.vallowed): keys.setdefault(row.tobytes(), []).append(v)
+    for key, vs in keys.items():
+      row = np.frombuffer(key, bool); vs = np.array(vs)
+      tri = np.nonzero(row[tparts])[0]
+      if not len(tri): continue
+      p, d = closest_on(TV[TF[tri]], SV[vs])
+      out[vs] = p; dist[vs] = d
+    vanish = self.may_vanish[self.vpart] & (dist > max_gap)
+    ok = np.isfinite(dist) & ~vanish
+    out[~ok] = SV[~ok]
+    return out, ok, vanish
+
+  def elastic_fit(self, SV, targets, conf, sigmas_mm=(30, 15, 8, 5, 2.5, 1.5), log=print):
+    """Move the head (at SV) towards targets (confidence conf per vertex),
+    coarse to fine. Each pass spreads the wanted steps over a Gaussian of its
+    width; a vertex takes a pass only if the pass is no finer than its
+    stiffness, so stiff parts move as smooth blocks and elastic parts follow
+    the detail. Each vertex's total step is then eased into its reach."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mouth'))
+    from soft import gauss_field
+    D = np.zeros_like(SV)
+    for s in sigmas_mm:
+      sg = s / 1000
+      R = targets - (SV + D)
+      f, sup = gauss_field(SV + D, R, conf, sg)
+      take = np.clip((self.stiff - sg) / (0.3 * sg) + 1, 0, 1)   # 1 if stiff <= sg
+      D += f * (np.clip(sup * 3, 0, 1) * take)[:, None]
+      log('  %4.1f mm pass: wanted p90 %.2f mm' % (s, np.percentile(np.linalg.norm(R[conf > 0], axis=1), 90) * 1000))
+    return self.limit(D)
+
+  def limit(self, D):
+    """Ease each vertex's step into its reach (a soft cap: small steps pass
+    unchanged, large ones approach the reach)."""
+    m = np.linalg.norm(D, axis=1); r = np.maximum(self.reach, 1e-6)
+    scale = np.where(m > 0, r * np.tanh(m / r) / np.maximum(m, 1e-12), 1)
+    scale[self.reach <= 0] = 0
+    return D * scale[:, None]
+
+  def check(self, D, gone=None, name='shape', quiet=False):
+    """What in a morph (a step D per vertex; gone: vertices it hides) breaks
+    the rules: parts that move further than their reach, and parts that
+    vanish though they may not."""
+    m = np.linalg.norm(D, axis=1)
+    if gone is not None: m = np.where(gone, 0, m)   # hidden: how far does not matter
+    rows, bad = [], []
+    for a, p in enumerate(self.names):
+      vs = self.vpart == a
+      if not vs.any(): continue
+      p99 = np.percentile(m[vs], 99) * 1000; r = self.rules['parts'][p]['reach_mm']
+      over = (m[vs] > self.reach[vs] + 0.0005).mean() * 100
+      g = int(gone[vs].sum()) if gone is not None else 0
+      rows.append((p, p99, r, over, g))
+      if over > 1: bad.append('%s moves further than its reach (%.1f mm at the 99th percentile, reach %g mm)' % (p, p99, r))
+      if g and not self.may_vanish[a]: bad.append('%s: %d vertices vanish, but it may not vanish' % (p, g))
+    if not quiet:
+      print(name)
+      print('  %-22s %8s %7s %9s %6s' % ('part', 'p99 mm', 'reach', '% beyond', 'gone'))
+      for p, p99, r, over, g in rows: print('  %-22s %8.1f %7g %9.1f %6d' % (p, p99, r, over, g))
+      for b in bad: print('  !', b)
+    return bad
+
+
+def closest_point_on_triangles(P, A, B, C):
+  """Closest points to P (n,3) on triangles (A, B, C) (n,3 each), pairwise."""
+  ab, ac, ap = B - A, C - A, P - A
+  d1 = (ab * ap).sum(1); d2 = (ac * ap).sum(1)
+  bp = P - B; d3 = (ab * bp).sum(1); d4 = (ac * bp).sum(1)
+  cp = P - C; d5 = (ab * cp).sum(1); d6 = (ac * cp).sum(1)
+  va = d3 * d6 - d5 * d4; vb = d5 * d2 - d1 * d6; vc = d1 * d4 - d3 * d2
+  den = np.where(np.abs(va + vb + vc) < 1e-30, 1e-30, va + vb + vc)
+  v = vb / den; w = vc / den
+  out = A + ab * v[:, None] + ac * w[:, None]                     # inside the face
+  sdiv = lambda x, y: x / np.where(np.abs(y) < 1e-30, 1e-30, y)
+  # edges and corners (the usual region tests, last ones win)
+  m = (vb <= 0) & (d2 >= 0) & (d6 <= 0); t = sdiv(d2, d2 - d6); out[m] = (A + ac * t[:, None])[m]
+  m = (va <= 0) & ((d4 - d3) >= 0) & ((d5 - d6) >= 0); t = sdiv(d4 - d3, (d4 - d3) + (d5 - d6)); out[m] = (B + (C - B) * t[:, None])[m]
+  m = (vc <= 0) & (d1 >= 0) & (d3 <= 0); t = sdiv(d1, d1 - d3); out[m] = (A + ab * t[:, None])[m]
+  m = (d6 >= 0) & (d5 <= d6); out[m] = C[m]
+  m = (d3 >= 0) & (d4 <= d3); out[m] = B[m]
+  m = (d1 <= 0) & (d2 <= 0); out[m] = A[m]
+  return out
+
+
+def closest_on(T, P, k=24):
+  """Closest point to each of P on the triangles T (m,3,3): checks the k
+  triangles whose centres are nearest (enough for a fine, even mesh)."""
+  k = min(k, len(T))
+  _, idx = cKDTree(T.mean(1)).query(P, k)
+  idx = idx.reshape(len(P), k)
+  best = np.full(len(P), np.inf); out = P.copy()
+  for j in range(k):
+    t = T[idx[:, j]]
+    q = closest_point_on_triangles(P, t[:, 0], t[:, 1], t[:, 2])
+    d = np.linalg.norm(q - P, axis=1); b = d < best
+    best[b] = d[b]; out[b] = q[b]
+  return out, best
+
+
+def load_shapes():
+  """The morphs already made: the closing shape (with the vertices it tucks
+  away inside the mouth) and the expressions."""
+  out = []
+  for f in ('mouth', 'expressions'):
+    b = open(os.path.join(MODELS, f + '.bin'), 'rb').read()
+    L = struct.unpack('<I', b[:4])[0]; h = json.loads(b[4:4 + L]); o = 4 + L; c = h['count']; n = h['vertices']
+    idx = np.frombuffer(b, np.uint32, c, o); o += 4 * c
+    names = h.get('names', ['close'])
+    Q = np.frombuffer(b, np.int16, c * 3 * len(names), o).reshape(c, len(names), 3); o += 6 * c * len(names)
+    gone = None
+    if f == 'mouth':
+      gone = np.zeros(n, bool); gone[idx] = np.frombuffer(b, np.uint8, c, o) > 0
+    for k, nm in enumerate(names):
+      D = np.zeros((n, 3)); D[idx] = Q[:, k] * h['unit']; out.append((nm, D, gone))
+  return out
+
+
+if __name__ == '__main__':
+  R = Rules()
+  n = len(R.V)
+  print('parts and their rules (vertices by the part they belong to):')
+  for a, p in enumerate(R.names):
+    r = R.rules['parts'][p]; vs = R.vpart == a
+    lock = 'only ' + '/'.join(R.rules['lock_groups'][p]) if R.locked[a] else 'any free part'
+    print('  %-22s %6d  lands on %-28s %s  elasticity %.2f  reach %g mm  stiff %g mm  head %s' % (
+      p, vs.sum(), lock, 'may vanish' if R.may_vanish[a] else '          ', r['elasticity'], r['reach_mm'], r['stiff_mm'], r['head_motion']))
+  hf = R.head_follow
+  for p in ('Chin', 'Neck'):
+    vs = R.vpart == R.names.index(p)
+    print('  head follow on %s: %.2f to %.2f (median %.2f)' % (p, hf[vs].min(), hf[vs].max(), np.median(hf[vs])))
+  print()
+  for nm, D, gone in load_shapes(): R.check(D, gone, nm)
+  if len(sys.argv) > 1:   # save per-vertex rule data for viewing
+    np.savez(sys.argv[1], vpart=R.vpart, elasticity=R.elasticity, reach=R.reach, stiff=R.stiff, head_follow=R.head_follow, locked=R.locked[R.vpart])

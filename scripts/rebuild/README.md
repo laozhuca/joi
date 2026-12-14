@@ -27,4 +27,19 @@ from a work folder, they read and write their intermediate files there).
   mouth, nose, forehead, temples, cheeks, chin, jaw, ears, head, neck, shirt
   and shoulders; every triangle gets one) and writes
   `public/models/segments.bin`, one byte per triangle, and `segments.json`, the
-  parts' names and colours, for `playground.html`.
+  parts' names and colours, for `playground.html`. The files now hold the parts
+  as edited by hand in the playground (left and right eyes, Mouth, Face, ...):
+  running `segment.py` again would overwrite them.
+- `morph_rules.py`: applies the morph rules in `public/models/morph-rules.json`
+  to the head's vertices. Lips, teeth, the inside of the mouth, each eyelid and
+  each eyeball may only land on the same part of a target shape; every other
+  part may land on any of those other parts. Teeth and the inside of the mouth
+  may vanish (map to nothing). Each part has an elasticity: how far it may move
+  in a face morph (`reach_mm`) and the smallest bend it takes (`stiff_mm`), from
+  the head (most rigid) through ears and nose (a twitch), face (medium), eyes,
+  to the skin round the mouth (most elastic); chin and neck stretch between the
+  head and the still shoulders when the head turns (`head_follow`). It gives
+  `Rules().label_target`, `.match` (where each vertex may land on a target
+  mesh), `.elastic_fit` (move there, part by part) and `.check` (what breaks
+  the rules). Run on its own it lists the rules and checks the shapes already
+  in `mouth.bin` and `expressions.bin`.

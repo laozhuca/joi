@@ -1,0 +1,41 @@
+{
+ "about": "Rules for morphing the head (joi-head.glb) into new shapes, by the parts in segments.json. scripts/rebuild/morph_rules.py applies them. Each part has a lock (which parts of a target it may land on), whether it may vanish, and an elasticity: how far it may move in a face morph (reach_mm) and how stiff it is (stiff_mm: the smallest bend it takes; a stiff part moves as a smooth block, an elastic one follows fine detail). head_motion says how a part follows when the head turns, nods or tilts.",
+ "lock_groups": {
+  "Upper lip": ["Upper lip"],
+  "Lower lip": ["Lower lip"],
+  "Teeth": ["Teeth"],
+  "Inside the mouth": ["Inside the mouth"],
+  "Eyelid Left": ["Eyelid Left"],
+  "Eyelid Right": ["Eyelid Right"],
+  "Eyeball Left": ["Eyeball Left"],
+  "Eyeball Right": ["Eyeball Right"]
+ },
+ "free_parts_note": "Every part not in lock_groups is free: it may land on any free part of a target, but never on a locked one.",
+ "may_vanish": ["Teeth", "Inside the mouth"],
+ "parts": {
+  "Head":                {"elasticity": 0.0,  "reach_mm": 1,  "stiff_mm": 30,  "head_motion": "rigid"},
+  "Ears":                {"elasticity": 0.15, "reach_mm": 4,  "stiff_mm": 10,  "head_motion": "rigid"},
+  "Nose":                {"elasticity": 0.2,  "reach_mm": 4,  "stiff_mm": 8,   "head_motion": "rigid"},
+  "Face":                {"elasticity": 0.5,  "reach_mm": 12, "stiff_mm": 5,   "head_motion": "rigid"},
+  "Eye Left":            {"elasticity": 0.75, "reach_mm": 12, "stiff_mm": 2.5, "head_motion": "rigid"},
+  "Eye Right":           {"elasticity": 0.75, "reach_mm": 12, "stiff_mm": 2.5, "head_motion": "rigid"},
+  "Mouth":               {"elasticity": 1.0,  "reach_mm": 30, "stiff_mm": 1.5, "head_motion": "rigid"},
+  "Chin":                {"elasticity": 0.4,  "reach_mm": 8,  "stiff_mm": 5,   "head_motion": "stretch"},
+  "Neck":                {"elasticity": 0.25, "reach_mm": 4,  "stiff_mm": 8,   "head_motion": "stretch"},
+  "Shirt and shoulders": {"elasticity": 0.0,  "reach_mm": 0,  "stiff_mm": 30,  "head_motion": "still"},
+  "Upper lip":           {"elasticity": 1.0,  "reach_mm": 40, "stiff_mm": 1.5, "head_motion": "rigid"},
+  "Lower lip":           {"elasticity": 1.0,  "reach_mm": 40, "stiff_mm": 1.5, "head_motion": "rigid"},
+  "Inside the mouth":    {"elasticity": 1.0,  "reach_mm": 40, "stiff_mm": 1.5, "head_motion": "rigid"},
+  "Teeth":               {"elasticity": 0.0,  "reach_mm": 0,  "stiff_mm": 30,  "head_motion": "rigid"},
+  "Eyelid Left":         {"elasticity": 0.75, "reach_mm": 12, "stiff_mm": 1.5, "head_motion": "rigid"},
+  "Eyelid Right":        {"elasticity": 0.75, "reach_mm": 12, "stiff_mm": 1.5, "head_motion": "rigid"},
+  "Eyeball Left":        {"elasticity": 0.0,  "reach_mm": 0,  "stiff_mm": 30,  "head_motion": "rigid"},
+  "Eyeball Right":       {"elasticity": 0.0,  "reach_mm": 0,  "stiff_mm": 30,  "head_motion": "rigid"}
+ },
+ "notes": {
+  "Teeth": "Rigid: in a face morph the teeth keep their shape and place (they are fixed to the skull; the lower ones would move with the jaw). They may vanish behind closed lips.",
+  "Eyeballs": "Rigid: the painted eyeballs never stretch. The eyes look around by turning the separate 3D eyeballs.",
+  "Shirt and shoulders": "Not in your list: kept still, the anchor the neck stretches from (the shrug still lifts the shoulders).",
+  "Lips, inside the mouth, eyelids": "Not given an elasticity in your list: as elastic as the skin they sit in (mouth, eyes). Lips and the inside of the mouth reach 40 mm because closing the open mouth moves the lower lip about 38 mm."
+ }
+}

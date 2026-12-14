@@ -1,11 +1,11 @@
 {
  "segments": [
   {
-   "name": "Eyeballs",
+   "name": "Eyeball Right",
    "color": "#4aa8ff"
   },
   {
-   "name": "Eyelids and lashes",
+   "name": "Eyelid Left",
    "color": "#b36bff"
   },
   {
@@ -22,27 +22,15 @@
   },
   {
    "name": "Inside the mouth",
-   "color": "#3d5a80"
-  },
-  {
-   "name": "Around the mouth",
-   "color": "#2ec4b6"
+   "color": "#713d7f"
   },
   {
    "name": "Nose",
    "color": "#ffd166"
   },
   {
-   "name": "Forehead",
-   "color": "#06d6a0"
-  },
-  {
-   "name": "Temples",
+   "name": "Face",
    "color": "#00bbf9"
-  },
-  {
-   "name": "Cheeks",
-   "color": "#ff8fab"
   },
   {
    "name": "Chin",
@@ -65,8 +53,24 @@
    "color": "#d8dde6"
   },
   {
-   "name": "Jaw",
-   "color": "#bc6c25"
+   "name": "Eyeball Left",
+   "color": "#e63946"
+  },
+  {
+   "name": "Eyelid Right",
+   "color": "#2a9d8f"
+  },
+  {
+   "name": "Mouth",
+   "color": "#f72585"
+  },
+  {
+   "name": "Eye Left",
+   "color": "#7209b7"
+  },
+  {
+   "name": "Eye Right",
+   "color": "#4361ee"
   }
  ]
 }
