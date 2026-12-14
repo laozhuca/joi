@@ -56,6 +56,8 @@ The first run asks for an OpenRouter key and stores it in Secret Manager as `JOI
 
 The segment playground is at `playground.html` (https://laozhuca.github.io/joi/playground.html): the bald open-mouth head split into eyeballs, eyelids, teeth, lips, inside of the mouth, skin round the mouth, nose, forehead, temples, cheeks, chin, jaw, ears, head, neck, and shirt and shoulders, with a switch for each part. Parts can be created, renamed, recoloured and merged, and in paint mode you pick a part by its name and click or drag on the head to move triangles into it. Edits stay in the browser and can be downloaded as `segments.bin` (a part number per triangle) and `segments.json` (the parts' names and colours); to keep them, replace both files in `public/models/`. A copy of the playground on claude.ai has a Save for Claude button, which stores the edits (parts and gzipped labels) in that page's database for Claude to read.
 
+The teeth playground is at `teeth.html`: the denture model (`models/parts/teeth.glb`, an upper and a lower row) fitted into the head. The upper row is fixed to the head; the lower row turns about the jaw hinge, an axis through two points in front of the ears, as a slider opens and closes the mouth (the head's mouth closes with `models/mouth.bin`). Sliders set where the teeth sit, their turn and size, the lower row's place with the mouth shut, the hinge and how far the jaw turns; readouts give the gaps to the head's own teeth (part "Teeth" in `models/segments.*`), the hinge distances and the bite. Fit buttons search the upper row's place and the hinge. Settings stay in the browser; the claude.ai copy saves them for Claude (`teeth/setup`).
+
 ## The avatar (Meshy AI)
 
 | File | What it is |
