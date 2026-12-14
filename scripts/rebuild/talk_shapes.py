@@ -42,13 +42,29 @@ print('jaw weights (Gaussian fit, %s mm)' % ', '.join('%g' % round(s * 1000, 1) 
 h, w, S = R.jaw()
 w[teeth] = 0                         # never moved: the denture replaces them
 open_deg = S['openDeg']
+# thin skin triangles that the jaw's turn alone turns over (the weight changes
+# too fast across them): the weights are evened out round them by a small
+# surface Gaussian, blended in by a wider one
+skin_tris = np.isin(R.tri, [nm.index(p) for p in ('Face', 'Mouth', 'Nose', 'Chin', 'Upper lip', 'Lower lip')])
+n_open = np.cross(R.V[R.F[:, 1]] - R.V[R.F[:, 0]], R.V[R.F[:, 2]] - R.V[R.F[:, 0]])
+for rnd in range(8):
+  P = Rules.turn(R.V, h, w, -open_deg)
+  flip = skin_tris & ((n_open * np.cross(P[R.F[:, 1]] - P[R.F[:, 0]], P[R.F[:, 2]] - P[R.F[:, 0]])).sum(1) < 0)
+  if not flip.any(): break
+  hit = np.zeros(len(w)); hit[np.unique(R.F[flip])] = 1
+  ws, _ = R.surface_gauss(w[:, None], np.ones(len(w)), 0.003)
+  m, _ = R.surface_gauss(hit[:, None], np.ones(len(w)), 0.004)
+  m = np.clip(m[:, 0] * 4, 0, 1); m[teeth] = 0
+  w = w + m * (ws[:, 0] - w)
+  print('  jaw weights evened out round %d turned-over skin triangles' % flip.sum())
 print('  slit %.1f deg below the hinge (upper lip edge %.1f, lower %.1f)' % (R.jaw_info['slit_deg'], R.jaw_info['upper_lip_deg'], R.jaw_info['lower_lip_deg']))
 for p in ('Lower lip', 'Chin', 'Mouth', 'Face', 'Neck', 'Inside the mouth', 'Upper lip', 'Upper lip Inside', 'Lower lip Inside'):
   vs = part(p); print('  %-18s weight median %.2f, 5-95%% %.2f-%.2f' % (p, np.median(w[vs]), *np.percentile(w[vs], [5, 95])))
 
 def unturn(D, deg):
-  """Vectors D at the vertices, turned back by their jaw weight (to the open pose)."""
-  return Rules.turn(D, np.zeros(3), w, -deg)
+  """Vectors D at the vertices (in the pose turned shut by deg), turned back
+  by their jaw weight to the open pose (the page turns them shut again)."""
+  return Rules.turn(D, np.zeros(3), w, deg)
 
 anchors = part('Head', 'Nose', 'Ears', 'Eye Left', 'Eye Right', 'Eyelid Left', 'Eyelid Right', 'Eyeball Left', 'Eyeball Right', 'Shirt and shoulders', 'Neck')
 shapes = {}
@@ -173,7 +189,24 @@ if os.path.exists(tgt):
   print('  %d wet-lip vertices would map to nothing (pressed together)' % (van & part('Upper lip Inside', 'Lower lip Inside')).sum())
   L = L + Dt
 L[teeth] = 0
+# thin triangles of the skin and lips that the move turned over (they show
+# as dark slashes): the move is evened out round them by a small surface
+# Gaussian, blended in by a wider one, till none is left
+shown_skin = np.isin(R.tri, [nm.index(p) for p in ('Face', 'Mouth', 'Nose', 'Chin', 'Upper lip', 'Lower lip')])
+n0 = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+for rnd in range(8):
+  P = J + L
+  n1 = np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]])
+  flip = shown_skin & ((n0 * n1).sum(1) < 0)
+  if not flip.any(): break
+  hit = np.zeros(len(V)); hit[np.unique(F[flip])] = 1
+  Ls, _ = R.surface_gauss(L, np.ones(len(V)), 0.003 * (1 + 0.5 * rnd))   # wider each round
+  m, _ = R.surface_gauss(hit[:, None], np.ones(len(V)), 0.004 * (1 + 0.5 * rnd))
+  m = np.clip(m[:, 0] * 4, 0, 1); m[teeth] = 0
+  L = L + m[:, None] * (Ls - L)
+  print('  evened out round %d turned-over skin/lip triangles' % flip.sum())
 shapes['lipsMeet'] = unturn(L, open_deg)   # the shape in the open pose: turned forward with the jaw
+print('  check: the page\'s closed pose is the shape made here to %.3f mm' % (np.abs(Rules.turn(V + shapes['lipsMeet'], h, w, -open_deg) - (J + L)).max() * 1000))
 R.check(L, gone=teeth, name='lipsMeet (on top of the shut jaw)')
 
 # round and wide: about the mouth's middle, in the open pose

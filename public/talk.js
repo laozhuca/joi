@@ -212,6 +212,9 @@ function pose(p) {
   geo.attributes.position.needsUpdate = true;
   geo.attributes.normal.needsUpdate = true;
   lowerRow.matrix.copy(turnAbout(p.jaw)).multiply(lowerShut);
+  // with the lips sealed the denture is behind them; hide it so it cannot glint
+  // through the hairline between them (rule: teeth may vanish)
+  upperRow.visible = lowerRow.visible = !((p.lipsMeet || 0) > 0.9 && (p.jaw || 0) < 0.5);
   // the closed mouth's colours: with the lips together, less as the jaw opens
   closedMix.value = colourMode === 'fade' ? (p.lipsMeet || 0) * THREE.MathUtils.clamp(1 - p.jaw / 5, 0, 1) : 0;
   meshyOnly.value = colourMode === 'meshy' && meshyTex ? 1 : 0;
@@ -344,7 +347,7 @@ showSliders();
 pose(P);
 status.textContent = 'Ready';
 setTimeout(() => { if (status.textContent === 'Ready') status.textContent = ''; }, 2500);
-window.joiTalk = { pose, VISEMES, timeline, play, stop, skin: skinMat, geo, cam: (f, a) => { camera.position.set(...f); controls.target.set(...a); controls.update(); } };
+window.joiTalk = { pose, VISEMES, timeline, play, stop, skin: skinMat, teeth: dentureMat, geo, cam: (f, a) => { camera.position.set(...f); controls.target.set(...a); controls.update(); } };
 renderer.setAnimationLoop(() => {
   if (playing && playing.start !== Infinity) {
     const t = performance.now() / 1000 - playing.start;
