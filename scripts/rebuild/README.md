@@ -48,5 +48,8 @@ from a work folder, they read and write their intermediate files there).
   `public/teeth.js` holds.
 - `teeth_color.py`: recolours the denture's crowns and gums to the head's
   painted teeth and gums, and gives it the head's material (no metal,
-  roughness 0.8). `public/models/teeth-setup.json` is the denture's place, the
+  roughness 0.8). Only the crowns stay white: the gums, palate, floor and back
+  of the mouth are kept in shades of pink. `public/models/teeth-setup.json` is the denture's place, the
   lower row's bite and the jaw hinge, as set by hand in `teeth.html`.
+- `head_inside_pink.py`: keeps the head's inside of the mouth in shades of
+  pink (no white), in the colour image of `joi-head.glb`.

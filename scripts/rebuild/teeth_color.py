@@ -43,10 +43,33 @@ crown = np.clip((img.min(2).reshape(-1) - 120) / 60, 0, 1)        # 0 gum .. 1 c
 used = texels(np.asarray(d.visual.uv), np.asarray(d.faces), img)
 crown_d = L[used][crown[used] > 0.9]; gum_d = L[used][(crown[used] < 0.1) & (img.reshape(-1, 3)[used, 0] > 60)]
 
+def uvmask(uv, F, shape):
+  H, W = shape; m = np.zeros((H, W), np.uint8)
+  pts = np.stack([uv[F][:, :, 0] * W, (1 - uv[F][:, :, 1]) * H], -1).round().astype(np.int32)
+  cv2.fillPoly(m, list(pts), 1); return m.astype(bool)
+
+def pink(X):
+  """Shades of pink only (Lab): highlights are toned down and every colour
+  keeps a pink hue, so nothing inside the mouth looks white."""
+  X = X.copy(); Lc = X[:, 0]
+  X[:, 0] = np.where(Lc > 50, 50 + (Lc - 50) * 0.4, Lc)
+  X[:, 1] = np.maximum(X[:, 1], 22); X[:, 2] = np.clip(X[:, 2], 6, 16)
+  return X
+
 def transfer(X, a, b):
   k = np.clip(b.std(0) / np.maximum(a.std(0), 1e-3), 0.5, [1.3, 2.5, 2.5])
   return (X - a.mean(0)) * k + b.mean(0)
-new = crown[:, None] * transfer(L, crown_d, crown_h) + (1 - crown[:, None]) * transfer(L, gum_d, gum_h)
+# Only the crowns stay white: texels under the crown triangles (and white
+# texels touching them, the teeth's edges at the gum line). Everything else,
+# the gums, palate, floor and back of the mouth, is gum.
+import base64, re
+from scipy import ndimage as ndi
+cr = re.search(r"const CROWN = bits\('([^']+)'\)", open(os.path.join(ROOT, 'public', 'teeth.js')).read()).group(1)
+ctri = np.unpackbits(np.frombuffer(base64.b64decode(cr), np.uint8), bitorder='little')[:len(d.faces)].astype(bool)
+cmask = uvmask(np.asarray(d.visual.uv), np.asarray(d.faces)[ctri], (H, W))
+cmask = (cmask | (ndi.binary_dilation(cmask, iterations=10) & (img.min(2) > 140))).reshape(-1)
+crown = np.where(cmask, crown, 0.0)
+new = crown[:, None] * transfer(L, crown_d, crown_h) + (1 - crown[:, None]) * pink(transfer(L, gum_d, gum_h))
 rgb = (np.clip(cv2.cvtColor(new.astype(np.float32).reshape(H, W, 3), cv2.COLOR_LAB2RGB), 0, 1) * 255).round().astype(np.uint8)
 n = lab(rgb.reshape(-1, 3).astype(float))[used]
 print('Lab mean   head crowns %s  gums %s' % (crown_h.mean(0).round(1), gum_h.mean(0).round(1)))

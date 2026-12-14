@@ -210,7 +210,7 @@ export class Avatar {
   }
 
   // onProgress(0..1) reports the download.
-  async load(url = 'models/joi-head.glb?v=12', onProgress = () => {}) {
+  async load(url = 'models/joi-head.glb?v=13', onProgress = () => {}) {
     // Her head (a bald Meshy model of her, mouth open) and her hair with the cat
     // ears (cut from the first, long-haired model) are separate models, both
     // already in this space: metres, y up from the base of the bust, z towards
