@@ -172,12 +172,13 @@ const mergeBtn = document.getElementById('merge');
 let counts = [];
 let boxes = [];
 let rows = [];
+let groupBoxes = []; // [group name, its tick box]: ticked when all its parts are, half when some are
 let target = 0;
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 function renderPanel() {
   segs.after(paintPanel);
   segs.textContent = '';
-  counts = []; boxes = []; rows = [];
+  counts = []; boxes = []; rows = []; groupBoxes = [];
   let gbox = null, boxGroup;
   for (const k of byOrder()) {
     const p = parts[k];
@@ -188,9 +189,15 @@ function renderPanel() {
       if (g) {
         gbox = document.createElement('div');
         gbox.className = 'group';
-        gbox.innerHTML = `<div class="group-head"><span class="group-name" title="Double-click to rename the group">${esc(g)}</span><button class="ungroup" title="Ungroup these parts">Ungroup</button></div>`;
+        gbox.innerHTML = `<div class="group-head"><input type="checkbox" class="group-box" title="Show or hide every part in this group" /><span class="group-name" title="Double-click to rename the group">${esc(g)}</span><button class="ungroup" title="Ungroup these parts">Ungroup</button></div>`;
         gbox.querySelector('.group-name').addEventListener('dblclick', () => renameGroup(g));
         gbox.querySelector('.ungroup').addEventListener('click', () => ungroup(g));
+        const gb = gbox.querySelector('.group-box');
+        gb.addEventListener('change', () => {
+          for (let q = 0; q < parts.length; q++) if (!parts[q].gone && groupOf(parts[q]) === g) { parts[q].shown = gb.checked; if (boxes[q]) boxes[q].checked = gb.checked; }
+          apply();
+        });
+        groupBoxes.push([g, gb]);
         segs.appendChild(gbox);
       }
     }
@@ -227,6 +234,7 @@ function renderPanel() {
     (gbox ?? segs).appendChild(row);
   }
   rows.forEach((r, i) => r?.classList.toggle('target', i === target));
+  syncGroupBoxes();
   placePaintPanel();
   mergeForm.hidden = true;
   updateMerge();
@@ -476,8 +484,17 @@ const setAll = (on) => { parts.forEach((p) => { p.shown = on; }); boxes.forEach(
 document.getElementById('all').onclick = () => setAll(true);
 document.getElementById('none').onclick = () => setAll(false);
 
+function syncGroupBoxes() {
+  for (const [g, gb] of groupBoxes) {
+    const ks = parts.map((p, q) => q).filter((q) => !parts[q].gone && groupOf(parts[q]) === g);
+    const on = ks.filter((q) => parts[q].shown).length;
+    gb.checked = on === ks.length && on > 0;
+    gb.indeterminate = on > 0 && on < ks.length;
+  }
+}
 function apply() {
   if (mergeBtn) updateMerge();
+  syncGroupBoxes();
   meshes.forEach((mesh, k) => {
     const p = parts[k];
     const on = !!p && !p.gone && p.shown;
