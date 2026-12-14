@@ -36,6 +36,10 @@ S = Rules.turn(V + D, np.array(H['hinge']), w, -H['openDeg'])
 
 # the closed model, placed
 NAME = sys.argv[1] if len(sys.argv) > 1 else 'closed'      # targets/<NAME>-meshy.glb
+# an open-mouth model (sym: the frontal, symmetrical one)
+# takes its parts from the open head itself
+OPEN = NAME == 'sym'
+if OPEN: S = V
 g = list(trimesh.load(os.path.join(TG, NAME + '-meshy.glb')).geometry.values())[0]
 z = np.load(os.path.join(TG, NAME + '-meshy-aligned.npz')); TV, TF = z['V'].astype(float), z['F']
 assert len(TV) == len(g.vertices) and len(TF) == len(g.faces)
@@ -49,11 +53,15 @@ facing = (sn[k] * tn[:, None, :]).sum(2) > 0
 pick = np.where(facing.any(1), k[np.arange(len(k)), np.argmax(facing, 1)], k[:, 0])
 lab = R.tri[pick].astype(np.uint8)
 
-lips = np.load(os.path.join(TG, NAME + '-meshy-lips.npz'))
-ul, ll, mo = nm.index('Upper lip'), nm.index('Lower lip'), nm.index('Mouth')
-was_lip = np.isin(lab, [ul, ll])
-lab[was_lip & ~(lips['upper'] | lips['lower'])] = mo
-lab[lips['upper']] = ul; lab[lips['lower']] = ll
+if not os.path.exists(os.path.join(TG, NAME + '-meshy-lips.npz')):
+  fixed = np.zeros(len(lab), bool)
+else:
+  lips = np.load(os.path.join(TG, NAME + '-meshy-lips.npz'))
+  ul, ll, mo = nm.index('Upper lip'), nm.index('Lower lip'), nm.index('Mouth')
+  was_lip = np.isin(lab, [ul, ll])
+  lab[was_lip & ~(lips['upper'] | lips['lower'])] = mo
+  lab[lips['upper']] = ul; lab[lips['lower']] = ll
+  fixed = lips['upper'] | lips['lower']
 
 # ragged borders (the head does not sit exactly on the model away from the
 # mouth) evened out: a few rounds of each triangle taking the part most of
@@ -64,7 +72,6 @@ for t in range(len(WF)):
   for a_, b_ in ((0, 1), (1, 2), (2, 0)):
     edges.setdefault((min(WF[t, a_], WF[t, b_]), max(WF[t, a_], WF[t, b_])), []).append(t)
 pairs = np.array([v[:2] for v in edges.values() if len(v) >= 2])
-fixed = lips['upper'] | lips['lower']
 for _ in range(6):
   votes = np.zeros((len(lab), len(nm)), np.int32)
   np.add.at(votes, (np.arange(len(lab)), lab), 2)
