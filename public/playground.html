@@ -31,6 +31,12 @@
     .seg .name { cursor: pointer; flex: 1; padding: 2px 0; }
     .seg.target { background: #3b3b4c; outline: 1px solid #7a7a92; }
     .seg .name { user-select: none; }
+    .seg .grip { cursor: grab; color: #8d8aa0; letter-spacing: -3px; padding: 0 4px 0 0; user-select: none; touch-action: none; font-size: 13px; line-height: 1; }
+    .seg .grip:hover { color: #e6e3f0; }
+    .seg.dragging { opacity: 0.5; }
+    .seg.dragging .grip { cursor: grabbing; }
+    .seg.drop-before { box-shadow: inset 0 2px 0 #9ab4ff; }
+    .seg.drop-after { box-shadow: inset 0 -2px 0 #9ab4ff; }
     button:disabled { opacity: 0.45; cursor: default; }
     .confirm { background: #2b2b38; border: 1px solid #555566; border-radius: 8px; padding: 8px; margin: 6px 0; max-width: 260px; }
     #merge-name { flex: 1; min-width: 0; background: #23232c; color: inherit; border: 1px solid #555566; border-radius: 6px; padding: 4px 6px; font: inherit; }
@@ -62,7 +68,7 @@
       <option value="shut">Closed mouth (Meshy, fully shut)</option>
       <option value="front">Open mouth (Meshy, frontal, symmetrical, 30k triangles)</option>
     </select></div>
-    <div class="hint">Tick to show a part. Click a name to choose it (✎), double-click to rename it, click its colour to change it, click the brush to paint into it. To merge parts, tick only them (All off, then tick) and click Merge.</div>
+    <div class="hint">Tick to show a part. Drag ⋮⋮ to move a part in the list. Click a name to choose it (✎), double-click to rename it, click its colour to change it, click the brush to paint into it. To merge parts, tick only them (All off, then tick) and click Merge.</div>
     <div id="segs"></div>
     <div id="paint-panel" hidden>
       <div class="row" style="align-items:center">Brush <input type="range" id="brush" min="0" max="20" step="0.5" value="3" /> <span id="brush-mm">3 mm</span></div>

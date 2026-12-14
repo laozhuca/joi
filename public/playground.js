@@ -79,8 +79,12 @@ if (original.length !== nTri) status.textContent = 'segments.bin does not match 
 
 // The parts ({name, color, shown, gone}) and the labels being edited: the
 // saved edits if there are any, else the files. A merged-away part stays in
-// the list as gone, so part numbers never change while editing.
-const fresh = () => originalParts.map((p) => ({ name: p.name, color: p.color, shown: true, gone: false }));
+// the list as gone, so part numbers never change while editing. Each part
+// also has its place in the list (order), which dragging its handle changes;
+// the files and the save for Claude number the parts in that order.
+const fresh = () => originalParts.map((p, k) => ({ name: p.name, color: p.color, shown: true, gone: false, order: k }));
+const orderOf = (p, k) => (Number.isFinite(p.order) ? p.order : k);
+const byOrder = () => parts.map((p, k) => k).filter((k) => !parts[k].gone).sort((a, b) => orderOf(parts[a], a) - orderOf(parts[b], b) || a - b);
 let parts = fresh();
 const labels = Uint8Array.from(original);
 try {
@@ -171,11 +175,12 @@ function renderPanel() {
   segs.after(paintPanel);
   segs.textContent = '';
   counts = []; boxes = []; rows = [];
-  parts.forEach((p, k) => {
-    if (p.gone) return;
+  for (const k of byOrder()) {
+    const p = parts[k];
     const row = document.createElement('div');
     row.className = 'seg';
-    row.innerHTML = `<input type="checkbox" ${p.shown ? 'checked' : ''} /><span class="sw" style="background:${p.color}" title="Change colour"><input type="color" value="${p.color}" /></span><span class="name" title="Click to choose, double-click to rename">${esc(p.name)}</span><span class="count"></span><button class="pb" title="Paint into this part (P)" aria-label="Paint into ${esc(p.name)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.4 2.6a2 2 0 0 1 2.9 2.9L11 15.8 8.2 13Z"/><path d="M7 14c-1.7 0-3 1.3-3 3 0 1.3-.7 2.4-2 3 3.5 1 7 .3 8-3 .2-.6 0-1.3-.4-1.8Z"/></svg></button>`;
+    row.dataset.part = k;
+    row.innerHTML = `<span class="grip" title="Drag to move this part in the list" aria-label="Move ${esc(p.name)}">⋮⋮</span><input type="checkbox" ${p.shown ? 'checked' : ''} /><span class="sw" style="background:${p.color}" title="Change colour"><input type="color" value="${p.color}" /></span><span class="name" title="Click to choose, double-click to rename">${esc(p.name)}</span><span class="count"></span><button class="pb" title="Paint into this part (P)" aria-label="Paint into ${esc(p.name)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.4 2.6a2 2 0 0 1 2.9 2.9L11 15.8 8.2 13Z"/><path d="M7 14c-1.7 0-3 1.3-3 3 0 1.3-.7 2.4-2 3 3.5 1 7 .3 8-3 .2-.6 0-1.3-.4-1.8Z"/></svg></button>`;
     row.querySelector('.pb').addEventListener('click', () => {
       if (paint.checked && target === k) setPaint(false);
       else { if (target !== k) pick(k); setPaint(true); }
@@ -201,12 +206,60 @@ function renderPanel() {
     counts[k].textContent = (meshes[k]?.userData.count ?? 0).toLocaleString();
     boxes[k] = box;
     rows[k] = row;
+    row.querySelector('.grip').addEventListener('pointerdown', (ev) => startDrag(ev, k, row));
     segs.appendChild(row);
-  });
+  }
   rows.forEach((r, i) => r?.classList.toggle('target', i === target));
   placePaintPanel();
   mergeForm.hidden = true;
   updateMerge();
+}
+// Moving a part in the list: drag its handle (mouse, pen or touch); a line
+// shows where it will go. The move is one undo step.
+let drag = null;
+function startDrag(ev, k, row) {
+  if (ev.button !== 0) return;
+  ev.preventDefault();
+  const grip = ev.currentTarget;
+  grip.setPointerCapture(ev.pointerId);
+  drag = { k, row, at: -1 };
+  row.classList.add('dragging');
+  const order = byOrder();
+  const move = (e) => {
+    // the gap nearest the pointer, between the rows as they are listed
+    let at = order.length;
+    for (let i = 0; i < order.length; i++) {
+      const r = rows[order[i]].getBoundingClientRect();
+      if (e.clientY < r.top + r.height / 2) { at = i; break; }
+    }
+    drag.at = at;
+    order.forEach((q, i) => {
+      rows[q].classList.toggle('drop-before', i === at);
+      rows[q].classList.toggle('drop-after', at === order.length && i === order.length - 1);
+    });
+    const box = segs.parentElement.getBoundingClientRect();
+    if (e.clientY < box.top + 20) segs.parentElement.scrollTop -= 8;
+    else if (e.clientY > box.bottom - 20) segs.parentElement.scrollTop += 8;
+  };
+  const end = () => {
+    grip.removeEventListener('pointermove', move);
+    grip.removeEventListener('pointerup', end);
+    grip.removeEventListener('pointercancel', end);
+    order.forEach((q) => rows[q].classList.remove('drop-before', 'drop-after'));
+    row.classList.remove('dragging');
+    const { at } = drag; drag = null;
+    if (at < 0) return;
+    const from = order.indexOf(k);
+    if (at === from || at === from + 1) return;
+    pushUndo(step(`move of “${parts[k].name}”`));
+    const next = order.filter((q) => q !== k);
+    next.splice(at > from ? at - 1 : at, 0, k);
+    next.forEach((q, i) => { parts[q].order = i; });
+    renderPanel(); save();
+  };
+  grip.addEventListener('pointermove', move);
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
 }
 // Merging takes the ticked parts.
 const ticked = () => parts.map((p, k) => k).filter((k) => !parts[k].gone && parts[k].shown);
@@ -235,7 +288,7 @@ function recolour(k, color) {
 const UNDO_STORE = `${STORE}-undo`;
 const undoStack = [];
 const undoBtn = document.getElementById('undo');
-const partsCopy = () => parts.map(({ name, color, gone }) => ({ name, color, shown: true, gone }));
+const partsCopy = () => parts.map(({ name, color, gone }, k) => ({ name, color, shown: true, gone, order: orderOf(parts[k], k) }));
 const step = (label) => ({ label, parts: partsCopy(), target });
 function pushUndo(entry) {
   undoStack.push(entry);
@@ -300,7 +353,7 @@ function createPart(name) {
   const used = new Set(parts.filter((p) => !p.gone).map((p) => p.color.toLowerCase()));
   const color = PALETTE.find((c) => !used.has(c)) ?? `#${new THREE.Color().setHSL(Math.random(), 0.7, 0.6).getHexString()}`;
   pushUndo(step(`new part “${name}”`));
-  parts.push({ name, color, shown: true, gone: false });
+  parts.push({ name, color, shown: true, gone: false, order: parts.reduce((m, q, k) => Math.max(m, orderOf(q, k)), -1) + 1 });
   rebuild();
   pick(parts.length - 1);
   save();
@@ -512,7 +565,7 @@ let dirty = false; // edited since the last Save for Claude
 function save() {
   dirty = true;
   const sameParts = parts.length === originalParts.length
-    && parts.every((p, k) => !p.gone && p.name === originalParts[k].name && p.color === originalParts[k].color);
+    && parts.every((p, k) => !p.gone && p.name === originalParts[k].name && p.color === originalParts[k].color && orderOf(p, k) === k);
   const sameLabels = labels.every((v, i) => v === original[i]);
   try {
     localStorage.removeItem(`${STORE}-saved`); // edited since the last Save for Claude
@@ -521,7 +574,7 @@ function save() {
       let bin = '';
       for (let i = 0; i < labels.length; i += 0x8000) bin += String.fromCharCode(...labels.subarray(i, i + 0x8000));
       localStorage.setItem(STORE, btoa(bin));
-      localStorage.setItem(STORE_PARTS, JSON.stringify(parts.map(({ name, color, gone }) => ({ name, color, shown: true, gone }))));
+      localStorage.setItem(STORE_PARTS, JSON.stringify(partsCopy()));
     }
   } catch { /* storage full or off: edits last until the page is closed */ }
   showStatus();
@@ -550,7 +603,7 @@ resetBtn.onclick = () => {
 
 // The edits as files: parts numbered afresh without the merged-away ones.
 function exportFiles() {
-  const keep = parts.map((p, k) => k).filter((k) => !parts[k].gone);
+  const keep = byOrder();
   const remap = new Uint8Array(256);
   keep.forEach((k, i) => { remap[k] = i; });
   const bin = labels.map((v) => remap[v]);
@@ -621,7 +674,7 @@ async function saveForClaude(auto) {
     try {
       await db.doc(HISTORY).set({
         savedAt, triangles: nTri, target,
-        parts: parts.map(({ name, color, gone }) => ({ name, color, gone: !!gone })),
+        parts: parts.map(({ name, color, gone }, k) => ({ name, color, gone: !!gone, order: orderOf(parts[k], k) })),
         labels: toB64(await gz(labels)), undo: undoText,
       });
     } catch { kept = -1; }
@@ -638,7 +691,7 @@ async function saveForClaude(auto) {
 }
 // Take a saved segmentation as the current one.
 function load(list, lab, steps = [], tgt = 0) {
-  parts = list.map((p) => ({ name: String(p.name), color: String(p.color), shown: true, gone: !!p.gone }));
+  parts = list.map((p, k) => ({ name: String(p.name), color: String(p.color), shown: true, gone: !!p.gone, order: Number.isFinite(p.order) ? p.order : k }));
   labels.set(lab);
   parts.forEach((p, k) => { if (meshes[k]) { meshes[k].userData.tinted.color.set(p.color); setBlend(meshes[k].userData, p.color); } });
   undoStack.length = 0;
