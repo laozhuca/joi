@@ -28,12 +28,11 @@ const TIP = { upper: new THREE.Vector3(0, 0.032, 0.649), lower: new THREE.Vector
 // Settings: lengths in millimetres (head coordinates: x to her left, y up,
 // z forward), angles in degrees, sizes in percent.
 const DEFAULTS = {
-  // the upper row as the fit puts it (kept straight), a hinge in front of the
-  // ear, and the angle that brings the lower front teeth to the head's
-  open: 100, maxAngle: 12.1,
-  x: 1.7, y: 453.5, z: 108.9, pitch: 25.4, yaw: 0, roll: 0, size: 101, width: 104.4, depth: 115,
-  lowX: 0, lowY: 0, lowZ: 0,
-  hingeX: 62, hingeY: 485, hingeZ: 20,
+  // as set by hand in this playground and saved (models/teeth-setup.json)
+  open: 100, maxAngle: 12.6,
+  x: 0, y: 454.3, z: 112.5, pitch: 27.8, yaw: 0, roll: 0, size: 92.5, width: 108.5, depth: 115,
+  lowX: 0, lowY: 2.8, lowZ: -2.4,
+  hingeX: 62, hingeY: 490, hingeZ: 15.5,
 };
 const CONTROLS = [
   ['Teeth (both rows)', [
@@ -83,6 +82,7 @@ addEventListener('resize', resize);
 resize();
 const VIEWS = {
   front: [[0.003, 0.45, 0.62], [0.003, 0.44, 0.09]],
+  mouth: [[0.003, 0.445, 0.33], [0.003, 0.435, 0.1]],
   side: [[0.52, 0.46, 0.08], [0.003, 0.45, 0.07]],
   three: [[0.36, 0.48, 0.45], [0.003, 0.44, 0.08]],
   below: [[0.05, 0.18, 0.42], [0.003, 0.44, 0.08]],
@@ -183,7 +183,6 @@ const headTip = { upper: mid(headRows.upper, true), lower: mid(headRows.lower, f
 // The denture, split into its rows. Each row's points are kept (in model
 // units) for measuring the fit.
 const dentureMat = teethSrc.material.clone();
-Object.assign(dentureMat, { roughness: 0.5, metalness: 0 });
 const tintMat = { upper: new THREE.MeshStandardMaterial({ color: '#4aa8ff', roughness: 0.5 }), lower: new THREE.MeshStandardMaterial({ color: '#80ed99', roughness: 0.5 }) };
 function row(upper) {
   const src = teethSrc.geometry.index ? teethSrc.geometry.toNonIndexed() : teethSrc.geometry.clone();

@@ -43,3 +43,10 @@ from a work folder, they read and write their intermediate files there).
   mesh), `.elastic_fit` (move there, part by part) and `.check` (what breaks
   the rules). Run on its own it lists the rules and checks the shapes already
   in `mouth.bin` and `expressions.bin`.
+- `teeth_split.py`: splits the denture model (`public/models/parts/teeth.glb`)
+  into its upper and lower rows and finds its crowns, the bit masks
+  `public/teeth.js` holds.
+- `teeth_color.py`: recolours the denture's crowns and gums to the head's
+  painted teeth and gums, and gives it the head's material (no metal,
+  roughness 0.8). `public/models/teeth-setup.json` is the denture's place, the
+  lower row's bite and the jaw hinge, as set by hand in `teeth.html`.
