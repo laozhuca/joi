@@ -13,10 +13,16 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const STORE = 'joi-teeth-setup';
 const DOC = 'teeth/setup';
 const UNIT = 0.04;            // metres per denture model unit at size 100 %
-const CUT = -0.04;            // denture model y between the rows
+// Which triangles of the denture model belong to the lower row, and which
+// are crowns (the white of the teeth), one bit per triangle in the model's
+// order. The rows are one piece joined at the back, and they do not part at
+// one height, so they were split once (scripts/rebuild/teeth_split.py): by
+// distance over the surface from the palate and from the floor, and behind the
+// teeth along the gap of the open mouth between them.
+const bits = (b64) => { const b = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)); return (i) => (b[i >> 3] >> (i & 7)) & 1; };
+const LOWER = bits('//////4IwMD/a/yPAQD//////2EAAABAAAD+/////////////wdgALz+ACAAAAAA8B8g+AE8AAAA/P9HAfz/59//AwDg0///RQYHAP7//38AAPw4//+9A8D///f7AyCwyf/Efv+vAPj//w8AAPz/////AQAASAAAAPr///////////8P4P9L/////z8AAABAgvUPAAAAAAAA8P8BwD9sAAAAAAAAAAAAAAAAAAAAAAD+////////////////cXwAANz//////////w8AAAAAAPz///////////8HAAAAAP//////////////////////////AAAAgP///4D///////////////////////8/4P/////////////////////////////////////////////////////////////////////////f////////////9////w/+//////////////////////////8HAAAAAADg//////////8/AAAAAID/wfgDAP7//////////////////////38AAAD///8PwP///////////////////////////////////////////////////////////////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+const CROWN = bits('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAgABADh8fofYAAABwcwwD8A/P+/////Z8A7MgAAAPz/5///AxAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKBgAAAARh8AAAAAAAAAAJAC//////8BACQAACABgOb/A7wB8P/9/+///wAfDwAAAAAAAAAAAAAAAAAAABwAwQAAIAb4j+L///////j///////////+XAP7/gPz////////////////f/wAAAPxgAAABAOAAAQD+/////////////////38AAAD/AQAAAAAAAPj7v/7////9HwAANgBgAGAABAAAAAgAAAAAAAAAABAAAAACCBD+/////xGe9//PMQD8GAx4/P//fvy59gMAAOA/AAAAAAAC9n///++///8hCAAAEAQAGAAEAABA8P3//////7+HQ/8g/v////////////9/w///7+7//////AMCAtAGMAAACBxAgQH/////////////////PwAAAAAAAIAAAhxgIBwAAAAAcAEBAAAAAAEIQx55/P///9Dl3f+f3/9//////////x8AwAACAAAA4AAAAgBpAAAAgP8P/n8GAIDA/wMAAABAAADU88H3//+bdwDfAAAAAAAAAAAAAAAAAP7///8f/v//+zMIQ/8fAJz/8wMAAMAANgAAAAAABACGAIT/Hfe///8/UALAAwAAAAAAAAAAAAAAAHAHAAAAAAAAAAAAAACdD74BAAAA4P8RAACgH/j8//8HwIMBEL////////8f9gCQAQAAAAAC');
 // The front teeth's biting edge and front of each row, in model units.
-// Where each row's crowns end and its gum begins (model units).
-const GUM = { upper: 0.31, lower: -0.342 };
 const TIP = { upper: new THREE.Vector3(0, 0.032, 0.649), lower: new THREE.Vector3(0, -0.112, 0.694) };
 
 // Settings: lengths in millimetres (head coordinates: x to her left, y up,
@@ -24,8 +30,8 @@ const TIP = { upper: new THREE.Vector3(0, 0.032, 0.649), lower: new THREE.Vector
 const DEFAULTS = {
   // the upper row as the fit puts it (kept straight), a hinge in front of the
   // ear, and the angle that brings the lower front teeth to the head's
-  open: 100, maxAngle: 12.6,
-  x: 1.6, y: 448.3, z: 109.6, pitch: 15.7, yaw: 0, roll: 0, size: 92.5, width: 108.5, depth: 115,
+  open: 100, maxAngle: 12.1,
+  x: 1.7, y: 453.5, z: 108.9, pitch: 25.4, yaw: 0, roll: 0, size: 101, width: 104.4, depth: 115,
   lowX: 0, lowY: 0, lowZ: 0,
   hingeX: 62, hingeY: 485, hingeZ: 20,
 };
@@ -181,10 +187,9 @@ Object.assign(dentureMat, { roughness: 0.5, metalness: 0 });
 const tintMat = { upper: new THREE.MeshStandardMaterial({ color: '#4aa8ff', roughness: 0.5 }), lower: new THREE.MeshStandardMaterial({ color: '#80ed99', roughness: 0.5 }) };
 function row(upper) {
   const src = teethSrc.geometry.index ? teethSrc.geometry.toNonIndexed() : teethSrc.geometry.clone();
-  const pos = src.attributes.position, keep = [];
+  const pos = src.attributes.position, keep = [], crowns = [];
   for (let f = 0; f < pos.count; f += 3) {
-    const cy = (pos.getY(f) + pos.getY(f + 1) + pos.getY(f + 2)) / 3;
-    if ((cy > CUT) === upper) keep.push(f);
+    if (!LOWER(f / 3) === upper) { keep.push(f); if (CROWN(f / 3)) crowns.push(f); }
   }
   const g = new THREE.BufferGeometry();
   for (const name of Object.keys(src.attributes)) {
@@ -195,11 +200,11 @@ function row(upper) {
   const mesh = new THREE.Mesh(g, dentureMat);
   mesh.matrixAutoUpdate = false;
   mesh.frustumCulled = false;
-  // up to 1500 of its points, for the fit
-  const p = g.attributes.position, step = Math.max(1, Math.floor(p.count / 1500)), pts = [];
-  for (let k = 0; k < p.count; k += step) {
-    const y = p.getY(k);
-    if (upper ? y < GUM.upper : y > GUM.lower) pts.push(new THREE.Vector3(p.getX(k), y, p.getZ(k)));   // crowns only
+  // up to 1500 points of its crowns, for the fit
+  const pts = [], step = Math.max(1, Math.floor(crowns.length / 500));
+  for (let j = 0; j < crowns.length; j += step) {
+    const f = crowns[j];
+    for (let k = 0; k < 3; k++) pts.push(new THREE.Vector3(pos.getX(f + k), pos.getY(f + k), pos.getZ(f + k)));
   }
   mesh.userData.points = pts;
   scene.add(mesh);
@@ -337,7 +342,7 @@ function nelderMead(f, x0, step, iters = 400) {
 const few = (pts, k) => pts.filter((_, i) => i % Math.max(1, Math.floor(pts.length / k)) === 0);
 // The searches stay near a real mouth: sizes within 15 %, and the hinge in
 // front of the ear, around where a jaw joint is.
-const FIT_RANGE = { ...RANGE, size: [85, 115], width: [85, 115], depth: [85, 115], hingeY: [465, 515], hingeZ: [-10, 45], pitch: [-20, 20], lowY: [-8, 8], lowZ: [-8, 8] };
+const FIT_RANGE = { ...RANGE, size: [85, 115], width: [85, 115], depth: [85, 115], hingeY: [465, 515], hingeZ: [-10, 45], pitch: [-45, 45], lowY: [-8, 8], lowZ: [-8, 8] };
 function fitSettings(keys, step, cost) {
   const clampAll = (x) => x.map((v, i) => THREE.MathUtils.clamp(v, ...FIT_RANGE[keys[i]]));
   const f = (x) => { x = clampAll(x); keys.forEach((k, i) => { P[k] = x[i]; }); return cost(); };
