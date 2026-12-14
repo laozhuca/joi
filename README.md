@@ -58,6 +58,8 @@ The segment playground is at `playground.html` (https://laozhuca.github.io/joi/p
 
 The teeth playground is at `teeth.html`: the denture model (`models/parts/teeth.glb`, an upper and a lower row) fitted into the head. The upper row is fixed to the head; the lower row turns about the jaw hinge, an axis through two points in front of the ears, as a slider opens and closes the mouth (the head's mouth closes with `models/mouth.bin`). Sliders set where the teeth sit, their turn and size, the lower row's place with the mouth shut, the hinge and how far the jaw turns; readouts give the gaps to the head's own teeth (part "Teeth" in `models/segments.*`), the hinge distances and the bite. Fit buttons search the upper row's place and the hinge. Settings stay in the browser; the claude.ai copy saves them for Claude (`teeth/setup`).
 
+The talking test is at `talk.html`: typed text becomes mouth shapes over time (a rough spelling-to-sound guess). The jaw turns about the hinge from `models/teeth-setup.json`, taking the denture's lower row with it; the head's own teeth are hidden. Lip shapes (lips together, round, wide) are added on top. The shapes are in `models/talk.bin` (`scripts/rebuild/talk_shapes.py`).
+
 ## The avatar (Meshy AI)
 
 | File | What it is |

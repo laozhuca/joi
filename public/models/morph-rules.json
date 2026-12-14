@@ -1,41 +1,194 @@
 {
- "about": "Rules for morphing the head (joi-head.glb) into new shapes, by the parts in segments.json. scripts/rebuild/morph_rules.py applies them. Each part has a lock (which parts of a target it may land on), whether it may vanish, and an elasticity: how far it may move in a face morph (reach_mm) and how stiff it is (stiff_mm: the smallest bend it takes; a stiff part moves as a smooth block, an elastic one follows fine detail). head_motion says how a part follows when the head turns, nods or tilts.",
+ "about": "Rules for morphing the head (joi-head.glb) into new shapes, by the parts in segments.json. scripts/rebuild/morph_rules.py applies them. Each part has a lock (which parts of a target it may land on), whether it may vanish, and an elasticity: how far it may move in a face morph (reach_mm) and how stiff it is (stiff_mm: the smallest bend it takes; a stiff part moves as a smooth block, an elastic one follows fine detail). head_motion says how a part follows when the head turns, nods or tilts. Two rules over all: the head's own teeth are never morphed (they are hidden and replaced by the separate denture, moved only rigidly: see teeth), and no vertex is ever morphed alone (every morph is a Gaussian fit, widest first: see fit).",
  "lock_groups": {
-  "Upper lip": ["Upper lip"],
-  "Lower lip": ["Lower lip"],
-  "Teeth": ["Teeth"],
-  "Inside the mouth": ["Inside the mouth"],
-  "Eyelid Left": ["Eyelid Left"],
-  "Eyelid Right": ["Eyelid Right"],
-  "Eyeball Left": ["Eyeball Left"],
-  "Eyeball Right": ["Eyeball Right"]
+  "Upper lip": [
+   "Upper lip"
+  ],
+  "Lower lip": [
+   "Lower lip"
+  ],
+  "Teeth": [
+   "Teeth"
+  ],
+  "Inside the mouth": [
+   "Inside the mouth"
+  ],
+  "Eyelid Left": [
+   "Eyelid Left"
+  ],
+  "Eyelid Right": [
+   "Eyelid Right"
+  ],
+  "Eyeball Left": [
+   "Eyeball Left"
+  ],
+  "Eyeball Right": [
+   "Eyeball Right"
+  ]
  },
  "free_parts_note": "Every part not in lock_groups is free: it may land on any free part of a target, but never on a locked one.",
- "may_vanish": ["Teeth", "Inside the mouth"],
+ "may_vanish": [
+  "Teeth",
+  "Inside the mouth"
+ ],
  "parts": {
-  "Head":                {"elasticity": 0.0,  "reach_mm": 1,  "stiff_mm": 30,  "head_motion": "rigid"},
-  "Ears":                {"elasticity": 0.15, "reach_mm": 4,  "stiff_mm": 10,  "head_motion": "rigid"},
-  "Nose":                {"elasticity": 0.2,  "reach_mm": 4,  "stiff_mm": 8,   "head_motion": "rigid"},
-  "Face":                {"elasticity": 0.5,  "reach_mm": 12, "stiff_mm": 5,   "head_motion": "rigid"},
-  "Eye Left":            {"elasticity": 0.75, "reach_mm": 12, "stiff_mm": 2.5, "head_motion": "rigid"},
-  "Eye Right":           {"elasticity": 0.75, "reach_mm": 12, "stiff_mm": 2.5, "head_motion": "rigid"},
-  "Mouth":               {"elasticity": 1.0,  "reach_mm": 30, "stiff_mm": 1.5, "head_motion": "rigid"},
-  "Chin":                {"elasticity": 0.4,  "reach_mm": 8,  "stiff_mm": 5,   "head_motion": "stretch"},
-  "Neck":                {"elasticity": 0.25, "reach_mm": 4,  "stiff_mm": 8,   "head_motion": "stretch"},
-  "Shirt and shoulders": {"elasticity": 0.0,  "reach_mm": 0,  "stiff_mm": 30,  "head_motion": "still"},
-  "Upper lip":           {"elasticity": 1.0,  "reach_mm": 40, "stiff_mm": 1.5, "head_motion": "rigid"},
-  "Lower lip":           {"elasticity": 1.0,  "reach_mm": 40, "stiff_mm": 1.5, "head_motion": "rigid"},
-  "Inside the mouth":    {"elasticity": 1.0,  "reach_mm": 40, "stiff_mm": 1.5, "head_motion": "rigid"},
-  "Teeth":               {"elasticity": 0.0,  "reach_mm": 0,  "stiff_mm": 30,  "head_motion": "rigid"},
-  "Eyelid Left":         {"elasticity": 0.75, "reach_mm": 12, "stiff_mm": 1.5, "head_motion": "rigid"},
-  "Eyelid Right":        {"elasticity": 0.75, "reach_mm": 12, "stiff_mm": 1.5, "head_motion": "rigid"},
-  "Eyeball Left":        {"elasticity": 0.0,  "reach_mm": 0,  "stiff_mm": 30,  "head_motion": "rigid"},
-  "Eyeball Right":       {"elasticity": 0.0,  "reach_mm": 0,  "stiff_mm": 30,  "head_motion": "rigid"}
+  "Head": {
+   "elasticity": 0.0,
+   "reach_mm": 1,
+   "stiff_mm": 30,
+   "head_motion": "rigid"
+  },
+  "Ears": {
+   "elasticity": 0.15,
+   "reach_mm": 4,
+   "stiff_mm": 10,
+   "head_motion": "rigid"
+  },
+  "Nose": {
+   "elasticity": 0.2,
+   "reach_mm": 4,
+   "stiff_mm": 8,
+   "head_motion": "rigid"
+  },
+  "Face": {
+   "elasticity": 0.5,
+   "reach_mm": 12,
+   "stiff_mm": 5,
+   "head_motion": "rigid"
+  },
+  "Eye Left": {
+   "elasticity": 0.75,
+   "reach_mm": 12,
+   "stiff_mm": 2.5,
+   "head_motion": "rigid"
+  },
+  "Eye Right": {
+   "elasticity": 0.75,
+   "reach_mm": 12,
+   "stiff_mm": 2.5,
+   "head_motion": "rigid"
+  },
+  "Mouth": {
+   "elasticity": 1.0,
+   "reach_mm": 30,
+   "stiff_mm": 1.5,
+   "head_motion": "rigid"
+  },
+  "Chin": {
+   "elasticity": 0.4,
+   "reach_mm": 8,
+   "stiff_mm": 5,
+   "head_motion": "stretch"
+  },
+  "Neck": {
+   "elasticity": 0.25,
+   "reach_mm": 4,
+   "stiff_mm": 8,
+   "head_motion": "stretch"
+  },
+  "Shirt and shoulders": {
+   "elasticity": 0.0,
+   "reach_mm": 0,
+   "stiff_mm": 30,
+   "head_motion": "still"
+  },
+  "Upper lip": {
+   "elasticity": 1.0,
+   "reach_mm": 40,
+   "stiff_mm": 1.5,
+   "head_motion": "rigid"
+  },
+  "Lower lip": {
+   "elasticity": 1.0,
+   "reach_mm": 40,
+   "stiff_mm": 1.5,
+   "head_motion": "rigid"
+  },
+  "Inside the mouth": {
+   "elasticity": 1.0,
+   "reach_mm": 40,
+   "stiff_mm": 1.5,
+   "head_motion": "rigid"
+  },
+  "Teeth": {
+   "elasticity": 0.0,
+   "reach_mm": 0,
+   "stiff_mm": 30,
+   "head_motion": "rigid",
+   "note": "replaced: see teeth"
+  },
+  "Eyelid Left": {
+   "elasticity": 0.75,
+   "reach_mm": 12,
+   "stiff_mm": 1.5,
+   "head_motion": "rigid"
+  },
+  "Eyelid Right": {
+   "elasticity": 0.75,
+   "reach_mm": 12,
+   "stiff_mm": 1.5,
+   "head_motion": "rigid"
+  },
+  "Eyeball Left": {
+   "elasticity": 0.0,
+   "reach_mm": 0,
+   "stiff_mm": 30,
+   "head_motion": "rigid"
+  },
+  "Eyeball Right": {
+   "elasticity": 0.0,
+   "reach_mm": 0,
+   "stiff_mm": 30,
+   "head_motion": "rigid"
+  }
  },
  "notes": {
-  "Teeth": "Rigid: in a face morph the teeth keep their shape and place (they are fixed to the skull; the lower ones would move with the jaw). They may vanish behind closed lips.",
+  "Teeth": "Replaced by the denture (see teeth): hidden, never morphed. The rows are moved only rigidly: the upper with the skull, the lower about the jaw hinge.",
   "Eyeballs": "Rigid: the painted eyeballs never stretch. The eyes look around by turning the separate 3D eyeballs.",
   "Shirt and shoulders": "Not in your list: kept still, the anchor the neck stretches from (the shrug still lifts the shoulders).",
   "Lips, inside the mouth, eyelids": "Not given an elasticity in your list: as elastic as the skin they sit in (mouth, eyes). Lips and the inside of the mouth reach 40 mm because closing the open mouth moves the lower lip about 38 mm."
+ },
+ "teeth": {
+  "rule": "The head's Teeth triangles are hidden and never morphed. The teeth are the separate denture models/parts/teeth.glb, placed by the setup file: the upper row is fixed to the skull, the lower row only turns about the jaw hinge (rotation and translation, never a change of shape).",
+  "hide_part": "Teeth",
+  "model": "parts/teeth.glb",
+  "setup": "teeth-setup.json",
+  "upper": "fixed to the head",
+  "lower": "turns about the hinge axis (along x) by the jaw angle, 0 (shut) to openDeg (as open as the head is made)"
+ },
+ "fit": {
+  "rule": "No vertex is morphed alone. What a morph wants (the targets of some vertices, with a confidence each) is spread over a Gaussian: the first pass is start_mm wide, each next pass shrink times narrower down to end_mm, and the finest pass is repeated until what is still wanted (95th percentile) is under done_mm, at most max_repeats more times. A vertex takes a pass only if the pass is no finer than its part's stiff_mm.",
+  "start_mm": 40,
+  "shrink": 0.6,
+  "end_mm": 1.5,
+  "done_mm": 0.3,
+  "max_repeats": 6
+ },
+ "jaw": {
+  "rule": "Opening the mouth is a bone motion, not a morph: each vertex turns about the hinge with the lower teeth by its jaw weight (0 to 1). The weights are set on the parts below and spread over the rest by the Gaussian fit, so the face and neck bend smoothly. reach_mm limits only what other morphs add on top of the jaw's turn.",
+  "moves": [
+   "Lower lip",
+   "Chin"
+  ],
+  "still": [
+   "Head",
+   "Nose",
+   "Eye Left",
+   "Eye Right",
+   "Eyelid Left",
+   "Eyelid Right",
+   "Eyeball Left",
+   "Eyeball Right",
+   "Ears",
+   "Upper lip",
+   "Shirt and shoulders"
+  ],
+  "by_slit": [
+   "Inside the mouth",
+   "Mouth"
+  ],
+  "corner_from": 0.6,
+  "corner_to": 1.0,
+  "corner_note": "At the corners of the mouth the lips meet, so there both lips (and the mouth skin) go half way with the jaw: from corner_from to corner_to of the way out from the middle (of the lips' half width) their weight eases to 0.5."
  }
 }

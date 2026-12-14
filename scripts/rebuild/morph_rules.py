@@ -152,23 +152,94 @@ class Rules:
     out[~ok] = SV[~ok]
     return out, ok, vanish
 
-  def elastic_fit(self, SV, targets, conf, sigmas_mm=(30, 15, 8, 5, 2.5, 1.5), log=print):
-    """Move the head (at SV) towards targets (confidence conf per vertex),
-    coarse to fine. Each pass spreads the wanted steps over a Gaussian of its
-    width; a vertex takes a pass only if the pass is no finer than its
-    stiffness, so stiff parts move as smooth blocks and elastic parts follow
-    the detail. Each vertex's total step is then eased into its reach."""
+  def sigmas(self):
+    """The Gaussian widths of a fit, in metres: from fit.start_mm, shrinking by
+    fit.shrink each pass down to fit.end_mm (the finest is then repeated, see
+    elastic_fit)."""
+    f = self.rules['fit']; s, out = f['start_mm'], []
+    while s > f['end_mm'] * 1.0001: out.append(s / 1000); s *= f['shrink']
+    return out + [f['end_mm'] / 1000]
+
+  def gauss_fit(self, P, R0, conf, field=None, log=print, name='fit'):
+    """Rule 2 of morphing: no vertex moves alone. The wanted change R0 (n,k; at
+    the vertices with conf > 0) is spread over Gaussians, widest first: each
+    pass adds the Gaussian blend of what is still wanted, then the width
+    shrinks, and the finest width is repeated until what is still wanted (p95,
+    over the vertices that can still take it) is under fit.done_mm, at most
+    fit.max_repeats times. A vertex takes a pass only if the pass is no finer
+    than its stiffness (stiff parts move as smooth blocks); field=False skips
+    that (for weights rather than motions). P: points (n,3). Returns the change
+    (n,k)."""
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mouth'))
     from soft import gauss_field
-    D = np.zeros_like(SV)
-    for s in sigmas_mm:
-      sg = s / 1000
-      R = targets - (SV + D)
-      f, sup = gauss_field(SV + D, R, conf, sg)
-      take = np.clip((self.stiff - sg) / (0.3 * sg) + 1, 0, 1)   # 1 if stiff <= sg
-      D += f * (np.clip(sup * 3, 0, 1) * take)[:, None]
-      log('  %4.1f mm pass: wanted p90 %.2f mm' % (s, np.percentile(np.linalg.norm(R[conf > 0], axis=1), 90) * 1000))
-    return self.limit(D)
+    f = self.rules['fit']
+    R0 = np.asarray(R0, float); one = R0.ndim == 1
+    R0 = R0.reshape(len(P), -1); k = R0.shape[1]
+    D = np.zeros_like(R0); w = conf > 0
+    sig = self.sigmas(); sig += [sig[-1]] * f['max_repeats']
+    for i, sg in enumerate(sig):
+      take = np.ones(len(P)) if field is False else np.clip((sg - self.stiff) / (0.3 * self.stiff) + 1, 0, 1)   # 1 if sg >= stiff
+      R = R0 - D
+      can = w & (take > 0.5)
+      err = np.percentile(np.linalg.norm(R[can], axis=1), 95) * 1000 if can.any() else 0
+      if i >= len(sig) - f['max_repeats'] and err < f['done_mm']: break
+      Rp = np.zeros((len(P), 3)); Rp[:, :k] = R
+      g, sup = gauss_field(P, Rp, conf, sg)
+      D += g[:, :k] * (np.clip(sup * 3, 0, 1) * take)[:, None]
+      log('  %s: %4.1f mm Gaussian, still wanted p95 %.2f mm' % (name, sg * 1000, err))
+    return D.ravel() if one else D
+
+  def elastic_fit(self, SV, targets, conf, limit=True, log=print, name='fit'):
+    """Move the head (at SV) towards targets (confidence conf per vertex) with
+    a Gaussian fit (gauss_fit), then ease each vertex's step into its reach."""
+    D = self.gauss_fit(SV, targets - SV, conf, log=log, name=name)
+    return self.limit(D) if limit else D
+
+  # ---- the jaw ---------------------------------------------------------------
+  def jaw(self):
+    """The jaw as a bone (rule: the teeth are the separate denture, and the
+    lower row turns about the hinge). Returns the hinge point, the axis (x)
+    and each vertex's jaw weight: 1 turns fully with the lower teeth, 0 stays
+    with the skull. Lower lip and chin are 1; skull, nose, eyes, ears, upper
+    lip and the shirt are 0; inside the mouth and the mouth's skin go by
+    which side of the mouth's slit they are on (seen from the hinge); the
+    rest (face, neck) are left free, and the weights are spread over them by
+    the same Gaussian fit, widest first."""
+    t = self.rules['teeth']; S = json.load(open(os.path.join(MODELS, t['setup'])))
+    h = np.array([0.003, S['hinge']['y'] / 1000, S['hinge']['z'] / 1000])
+    j = self.rules['jaw']; nm = self.names
+    tgt = np.zeros(len(self.V)); conf = np.zeros(len(self.V))
+    for p in j['moves']: tgt[self.vpart == nm.index(p)] = 1; conf[self.vpart == nm.index(p)] = 1
+    for p in j['still']: conf[self.vpart == nm.index(p)] = 1
+    # the slit: the angle about the hinge halfway between the lips' facing
+    # edges in the front middle of the mouth, at the open pose
+    ang = lambda P: np.degrees(np.arctan2(-(P[:, 1] - h[1]), P[:, 2] - h[2]))   # 0 straight ahead, + downward
+    A = ang(self.V)
+    mid = np.abs(self.V[:, 0] - h[0]) < 0.006
+    up = A[(self.vpart == nm.index('Upper lip')) & mid].max(); lo = A[(self.vpart == nm.index('Lower lip')) & mid].min()
+    slit, band = (up + lo) / 2, max((lo - up) / 2, 0.5)
+    for p in j['by_slit']:
+      vs = self.vpart == nm.index(p)
+      tgt[vs] = np.clip((A[vs] - slit) / band * 0.5 + 0.5, 0, 1); conf[vs] = 1
+    # the corners of the mouth, where the lips meet, go half way with the jaw
+    lips = np.isin(self.vpart, [nm.index('Upper lip'), nm.index('Lower lip')])
+    cx = self.V[lips, 0].mean(); hw = np.abs(self.V[lips, 0] - cx).max()
+    u = np.abs(self.V[:, 0] - cx) / hw
+    c0, c1 = j['corner_from'], j['corner_to']
+    corner = np.clip((u - c0) / (c1 - c0), 0, 1); corner = corner * corner * (3 - 2 * corner)
+    blend = (lips | (self.vpart == nm.index('Mouth'))) & (corner > 0)
+    tgt[blend] = tgt[blend] + (0.5 - tgt[blend]) * corner[blend]
+    w = np.clip(self.gauss_fit(self.V, tgt, conf, field=False, log=lambda *_: None, name='jaw weight'), 0, 1)
+    self.jaw_info = dict(slit_deg=slit, band_deg=band, upper_lip_deg=up, lower_lip_deg=lo)
+    return h, w, S
+
+  @staticmethod
+  def turn(P, h, w, deg):
+    """Turn points P about the x axis through h by w * deg (per point); + opens."""
+    a = np.radians(np.asarray(w) * deg); c, s = np.cos(a), np.sin(a)
+    y, z = P[:, 1] - h[1], P[:, 2] - h[2]
+    out = P.copy(); out[:, 1] = h[1] + c * y - s * z; out[:, 2] = h[2] + s * y + c * z
+    return out
 
   def limit(self, D):
     """Ease each vertex's step into its reach (a soft cap: small steps pass
