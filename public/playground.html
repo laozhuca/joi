@@ -37,6 +37,10 @@
     .seg.dragging .grip { cursor: grabbing; }
     .seg.drop-before { box-shadow: inset 0 2px 0 #9ab4ff; }
     .seg.drop-after { box-shadow: inset 0 -2px 0 #9ab4ff; }
+    .group { border: 1px solid #6f6f8a; border-radius: 8px; padding: 2px 6px 4px; margin: 6px -2px; background: rgba(120, 120, 160, 0.08); }
+    .group-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #b9b6c9; padding: 2px 0 2px; }
+    .group-name { flex: 1; font-weight: 600; cursor: default; user-select: none; }
+    .group-head .ungroup { flex: 0 0 auto; width: auto; font-size: 11px; padding: 1px 8px; }
     button:disabled { opacity: 0.45; cursor: default; }
     .confirm { background: #2b2b38; border: 1px solid #555566; border-radius: 8px; padding: 8px; margin: 6px 0; max-width: 260px; }
     #merge-name { flex: 1; min-width: 0; background: #23232c; color: inherit; border: 1px solid #555566; border-radius: 6px; padding: 4px 6px; font: inherit; }
@@ -68,7 +72,7 @@
       <option value="shut">Closed mouth (Meshy, fully shut)</option>
       <option value="front">Open mouth (Meshy, frontal, symmetrical, 30k triangles)</option>
     </select></div>
-    <div class="hint">Tick to show a part. Drag ⋮⋮ to move a part in the list. Click a name to choose it (✎), double-click to rename it, click its colour to change it, click the brush to paint into it. To merge parts, tick only them (All off, then tick) and click Merge.</div>
+    <div class="hint">Tick to show a part. Drag ⋮⋮ to move a part in the list. Click a name to choose it (✎), double-click to rename it, click its colour to change it, click the brush to paint into it. To group or merge parts, tick only them (All off, then tick) and click Group or Merge. Groups only gather parts in the list for now; drag a part into or out of a group's box.</div>
     <div id="segs"></div>
     <div id="paint-panel" hidden>
       <div class="row" style="align-items:center">Brush <input type="range" id="brush" min="0" max="20" step="0.5" value="3" /> <span id="brush-mm">3 mm</span></div>
@@ -77,7 +81,7 @@
     <div class="row"><button id="all">All on</button><button id="none">All off</button></div>
     <div class="row"><button id="new">New part</button><button id="rename">Rename ✎</button></div>
     <form class="row" id="name-form" hidden><input id="name-input" maxlength="60" autocomplete="off" /><button id="name-ok" type="submit">OK</button><button id="name-cancel" type="button">Cancel</button></form>
-    <div class="row"><button id="merge" disabled>Merge ticked parts</button></div>
+    <div class="row"><button id="group" disabled>Group ticked parts</button><button id="merge" disabled>Merge ticked parts</button></div>
     <form id="merge-form" class="confirm" hidden>
       <div id="merge-text"></div>
       <div class="row" style="align-items:center">Name <input id="merge-name" maxlength="60" autocomplete="off" /></div>

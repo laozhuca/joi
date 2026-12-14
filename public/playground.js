@@ -82,8 +82,11 @@ if (original.length !== nTri) status.textContent = 'segments.bin does not match 
 // the list as gone, so part numbers never change while editing. Each part
 // also has its place in the list (order), which dragging its handle changes;
 // the files and the save for Claude number the parts in that order.
-const fresh = () => originalParts.map((p, k) => ({ name: p.name, color: p.color, shown: true, gone: false, order: k }));
+const fresh = () => originalParts.map((p, k) => ({ name: p.name, color: p.color, shown: true, gone: false, order: k, ...(typeof p.group === 'string' && p.group ? { group: p.group } : {}) }));
 const orderOf = (p, k) => (Number.isFinite(p.order) ? p.order : k);
+// A part may belong to a group (group: its name). Groups only gather their
+// parts together in the list, in a box; they change nothing else yet.
+const groupOf = (p) => (typeof p.group === 'string' && p.group ? p.group : undefined);
 const byOrder = () => parts.map((p, k) => k).filter((k) => !parts[k].gone).sort((a, b) => orderOf(parts[a], a) - orderOf(parts[b], b) || a - b);
 let parts = fresh();
 const labels = Uint8Array.from(original);
@@ -175,8 +178,22 @@ function renderPanel() {
   segs.after(paintPanel);
   segs.textContent = '';
   counts = []; boxes = []; rows = [];
+  let gbox = null, boxGroup;
   for (const k of byOrder()) {
     const p = parts[k];
+    const g = groupOf(p);
+    if (g !== boxGroup) {
+      boxGroup = g;
+      gbox = null;
+      if (g) {
+        gbox = document.createElement('div');
+        gbox.className = 'group';
+        gbox.innerHTML = `<div class="group-head"><span class="group-name" title="Double-click to rename the group">${esc(g)}</span><button class="ungroup" title="Ungroup these parts">Ungroup</button></div>`;
+        gbox.querySelector('.group-name').addEventListener('dblclick', () => renameGroup(g));
+        gbox.querySelector('.ungroup').addEventListener('click', () => ungroup(g));
+        segs.appendChild(gbox);
+      }
+    }
     const row = document.createElement('div');
     row.className = 'seg';
     row.dataset.part = k;
@@ -207,7 +224,7 @@ function renderPanel() {
     boxes[k] = box;
     rows[k] = row;
     row.querySelector('.grip').addEventListener('pointerdown', (ev) => startDrag(ev, k, row));
-    segs.appendChild(row);
+    (gbox ?? segs).appendChild(row);
   }
   rows.forEach((r, i) => r?.classList.toggle('target', i === target));
   placePaintPanel();
@@ -255,6 +272,12 @@ function startDrag(ev, k, row) {
     const next = order.filter((q) => q !== k);
     next.splice(at > from ? at - 1 : at, 0, k);
     next.forEach((q, i) => { parts[q].order = i; });
+    // dropped between two parts of one group: it joins that group; dropped
+    // away from its own group's parts: it leaves its group
+    const i = next.indexOf(k), before = parts[next[i - 1]], after = parts[next[i + 1]];
+    const gb = before && groupOf(before), ga = after && groupOf(after), own = groupOf(parts[k]);
+    if (gb && gb === ga) parts[k].group = gb;
+    else if (own && own !== gb && own !== ga) delete parts[k].group;
     renderPanel(); save();
   };
   grip.addEventListener('pointermove', move);
@@ -266,6 +289,9 @@ const ticked = () => parts.map((p, k) => k).filter((k) => !parts[k].gone && part
 function updateMerge() {
   const n = ticked().length;
   mergeBtn.disabled = n < 2;
+  const gb = document.getElementById('group');
+  gb.disabled = n < 2;
+  gb.textContent = n < 2 ? 'Group ticked parts' : `Group ${n} ticked parts…`;
   mergeBtn.textContent = n < 2 ? 'Merge ticked parts' : `Merge ${n} ticked parts…`;
   if (n < 2) mergeForm.hidden = true;
 }
@@ -288,7 +314,7 @@ function recolour(k, color) {
 const UNDO_STORE = `${STORE}-undo`;
 const undoStack = [];
 const undoBtn = document.getElementById('undo');
-const partsCopy = () => parts.map(({ name, color, gone }, k) => ({ name, color, shown: true, gone, order: orderOf(parts[k], k) }));
+const partsCopy = () => parts.map(({ name, color, gone }, k) => ({ name, color, shown: true, gone, order: orderOf(parts[k], k), ...(groupOf(parts[k]) ? { group: groupOf(parts[k]) } : {}) }));
 const step = (label) => ({ label, parts: partsCopy(), target });
 function pushUndo(entry) {
   undoStack.push(entry);
@@ -393,6 +419,41 @@ function merge(name) {
   target = into;
   rebuild(); apply(); renderPanel(); save();
 }
+// Grouping the ticked parts: they are gathered in the list where the first
+// of them is, in their order, under a group of the given name.
+const groupBtn = document.getElementById('group');
+function makeGroup(name) {
+  const ks = ticked();
+  if (ks.length < 1) return;
+  pushUndo(step(`grouping of ${ks.length} parts`));
+  const order = byOrder(), set = new Set(ks);
+  const first = order.findIndex((q) => set.has(q));
+  const members = order.filter((q) => set.has(q) || groupOf(parts[q]) === name);
+  const rest = order.filter((q) => !members.includes(q));
+  const at = rest.findIndex((q) => order.indexOf(q) > first);
+  rest.splice(at < 0 ? rest.length : at, 0, ...members);
+  rest.forEach((q, i) => { parts[q].order = i; });
+  for (const q of members) parts[q].group = name;
+  renderPanel(); save();
+}
+function ungroup(name) {
+  pushUndo(step(`ungrouping of “${name}”`));
+  for (const p of parts) if (groupOf(p) === name) delete p.group;
+  renderPanel(); save();
+}
+function renameGroup(name) {
+  askName(name, 'Rename group', (to) => {
+    if (to === name) return;
+    pushUndo(step(`rename of group “${name}”`));
+    for (const p of parts) if (groupOf(p) === name) p.group = to;
+    renderPanel(); save();
+  });
+}
+groupBtn.onclick = () => {
+  const used = new Set(parts.map(groupOf).filter(Boolean));
+  let n = used.size + 1; while (used.has(`Group ${n}`)) n++;
+  askName(`Group ${n}`, 'Group', makeGroup);
+};
 mergeBtn.onclick = askMerge;
 mergeForm.addEventListener('submit', (ev) => { ev.preventDefault(); merge(mergeName.value.trim()); });
 document.getElementById('merge-cancel').onclick = () => { mergeForm.hidden = true; };
@@ -565,7 +626,7 @@ let dirty = false; // edited since the last Save for Claude
 function save() {
   dirty = true;
   const sameParts = parts.length === originalParts.length
-    && parts.every((p, k) => !p.gone && p.name === originalParts[k].name && p.color === originalParts[k].color && orderOf(p, k) === k);
+    && parts.every((p, k) => !p.gone && p.name === originalParts[k].name && p.color === originalParts[k].color && orderOf(p, k) === k && groupOf(p) === (originalParts[k].group || undefined));
   const sameLabels = labels.every((v, i) => v === original[i]);
   try {
     localStorage.removeItem(`${STORE}-saved`); // edited since the last Save for Claude
@@ -607,7 +668,7 @@ function exportFiles() {
   const remap = new Uint8Array(256);
   keep.forEach((k, i) => { remap[k] = i; });
   const bin = labels.map((v) => remap[v]);
-  const json = { segments: keep.map((k) => ({ name: parts[k].name, color: parts[k].color })) };
+  const json = { segments: keep.map((k) => ({ name: parts[k].name, color: parts[k].color, ...(groupOf(parts[k]) ? { group: groupOf(parts[k]) } : {}) })) };
   return { bin, json };
 }
 let downloads = null;
@@ -674,7 +735,7 @@ async function saveForClaude(auto) {
     try {
       await db.doc(HISTORY).set({
         savedAt, triangles: nTri, target,
-        parts: parts.map(({ name, color, gone }, k) => ({ name, color, gone: !!gone, order: orderOf(parts[k], k) })),
+        parts: partsCopy().map(({ shown, ...p }) => ({ ...p, gone: !!p.gone })),
         labels: toB64(await gz(labels)), undo: undoText,
       });
     } catch { kept = -1; }
@@ -691,7 +752,7 @@ async function saveForClaude(auto) {
 }
 // Take a saved segmentation as the current one.
 function load(list, lab, steps = [], tgt = 0) {
-  parts = list.map((p, k) => ({ name: String(p.name), color: String(p.color), shown: true, gone: !!p.gone, order: Number.isFinite(p.order) ? p.order : k }));
+  parts = list.map((p, k) => ({ name: String(p.name), color: String(p.color), shown: true, gone: !!p.gone, order: Number.isFinite(p.order) ? p.order : k, ...(groupOf(p) ? { group: String(p.group) } : {}) }));
   labels.set(lab);
   parts.forEach((p, k) => { if (meshes[k]) { meshes[k].userData.tinted.color.set(p.color); setBlend(meshes[k].userData, p.color); } });
   undoStack.length = 0;
