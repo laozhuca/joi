@@ -98,6 +98,28 @@ const n = geo.attributes.position.count;
 }
 const skinMat = headSrc.material.clone();
 skinMat.side = THREE.DoubleSide;
+// The closed mouth's own colours (models/closed-texture.webp: Meshy's
+// retexture of the head in its closed pose, from the nano banana picture;
+// alpha marks the mouth region), faded in as the lips close.
+const closedMix = { value: 0 };
+const closedTex = await new THREE.TextureLoader().loadAsync(window.JOI_CLOSED_TEX_URL ?? './models/closed-texture.webp').catch(() => null);
+if (closedTex) {
+  closedTex.colorSpace = THREE.SRGBColorSpace;
+  closedTex.flipY = false;                       // as glTF textures
+  closedTex.anisotropy = 4;
+  skinMat.onBeforeCompile = (sh) => {
+    sh.uniforms.closedMap = { value: closedTex };
+    sh.uniforms.closedMix = closedMix;
+    sh.fragmentShader = 'uniform sampler2D closedMap;\nuniform float closedMix;\n' + sh.fragmentShader.replace('#include <map_fragment>', `
+#ifdef USE_MAP
+  vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+  vec4 closedColor = texture2D( closedMap, vMapUv );
+  sampledDiffuseColor.rgb = mix( sampledDiffuseColor.rgb, closedColor.rgb, closedColor.a * closedMix );
+  diffuseColor *= sampledDiffuseColor;
+#endif`);
+  };
+  skinMat.customProgramCacheKey = () => 'closed-mix';
+}
 const head = new THREE.Mesh(geo, skinMat);
 head.frustumCulled = false;
 scene.add(head);
@@ -159,6 +181,7 @@ const turnAbout = (deg) => new THREE.Matrix4().makeTranslation(HINGE.x, HINGE.y,
 // The shapes are added in the head's own (open) pose; then each moving vertex
 // turns about the hinge by its jaw weight times (jaw - OPEN), and the lower
 // teeth turn by the jaw angle.
+let useClosedColours = true;
 const pos = geo.attributes.position.array, nor = geo.attributes.normal.array;
 const names = T.h.shapes;
 function pose(p) {
@@ -183,6 +206,8 @@ function pose(p) {
   geo.attributes.position.needsUpdate = true;
   geo.attributes.normal.needsUpdate = true;
   lowerRow.matrix.copy(turnAbout(p.jaw)).multiply(lowerShut);
+  // the closed mouth's colours: with the lips together, less as the jaw opens
+  closedMix.value = useClosedColours ? (p.lipsMeet || 0) * THREE.MathUtils.clamp(1 - p.jaw / 5, 0, 1) : 0;
 }
 
 // ---- text to mouth shapes ----------------------------------------------------
@@ -304,6 +329,7 @@ skinSel.onchange = () => {
   const see = skinSel.value === 'see';
   skinMat.transparent = see; skinMat.opacity = see ? 0.35 : 1; skinMat.depthWrite = !see; skinMat.needsUpdate = true;
 };
+document.getElementById('closedcol').onchange = (e) => { useClosedColours = e.target.checked; pose(P); };
 document.getElementById('cut').onchange = (e) => { clipping.length = 0; if (e.target.checked) clipping.push(cutPlane); };
 for (const b of document.querySelectorAll('[data-cam]')) b.onclick = () => view(b.dataset.cam);
 

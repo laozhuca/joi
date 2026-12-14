@@ -78,5 +78,12 @@ from a work folder, they read and write their intermediate files there).
   the wet insides follow and may map to nothing; the dry/wet lines stay on
   their seam so the lips stay shut; Gaussians down to 4 mm, so it takes the
   target's shape but not its noise).
+- `closed_texture.py`: the closed mouth's colours. Meshy's retexture painted
+  the morphed closed-mouth head (our own UV layout kept) from the nano banana
+  picture (`targets/closed-retexture-base.png`); this keeps the dry lips and
+  mouth skin of it, feathered, colour-matched to the skin round the mouth,
+  leaving out the wet insides and anything greyish (they keep the head's own
+  pink), as `public/models/closed-texture.webp` (alpha = how much). `talk.js`
+  fades it in as the lips close.
 - `head_inside_pink.py`: keeps the head's inside of the mouth in shades of
   pink (no white), in the colour image of `joi-head.glb`.
