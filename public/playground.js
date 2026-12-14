@@ -5,8 +5,8 @@
 // created, renamed, recoloured and merged. Edits are kept in this browser
 // (localStorage) and can be downloaded as a new segments.bin and .json.
 // Three more models, Meshy's placed on her head (closed: lips parted; shut:
-// fully shut; sym: open mouth again, made from a frontal, symmetrical picture
-// and cut to 30k triangles by Meshy's remesh; models/<name>-head.glb, parts in
+// fully shut; front: open mouth again, made from a frontal, symmetrical
+// picture, cut to 30k triangles by Meshy's remesh and turned to face straight on; models/<name>-head.glb, parts in
 // models/<name>-segments.bin, made by scripts/rebuild/closed_segments.py), are
 // edited the same way, each with its own edits and its own save.
 import * as THREE from 'three';
@@ -15,7 +15,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const MODEL_STORE = 'joi-playground-model';
 let MODEL = 'open';
-try { const m = localStorage.getItem(MODEL_STORE); if (m === 'closed' || m === 'shut' || m === 'sym') MODEL = m; } catch { /* fine */ }
+try { const m = localStorage.getItem(MODEL_STORE); if (m === 'closed' || m === 'shut' || m === 'front') MODEL = m; } catch { /* fine */ }
 const CLOSED = MODEL !== 'open';
 // the closed models' files and stores are named after them (closed, shut)
 const STORE = CLOSED ? `joi-playground-segments-${MODEL}` : 'joi-playground-segments';

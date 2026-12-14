@@ -38,7 +38,7 @@ S = Rules.turn(V + D, np.array(H['hinge']), w, -H['openDeg'])
 NAME = sys.argv[1] if len(sys.argv) > 1 else 'closed'      # targets/<NAME>-meshy.glb
 # an open-mouth model (sym: the frontal, symmetrical one)
 # takes its parts from the open head itself
-OPEN = NAME == 'sym'
+OPEN = NAME in ('sym', 'front')
 if OPEN: S = V
 g = list(trimesh.load(os.path.join(TG, NAME + '-meshy.glb')).geometry.values())[0]
 z = np.load(os.path.join(TG, NAME + '-meshy-aligned.npz')); TV, TF = z['V'].astype(float), z['F']
@@ -82,7 +82,26 @@ import collections
 cnt = collections.Counter(nm[i] for i in lab)
 print('closed model: %d triangles; %s' % (len(lab), ', '.join('%s %d' % kv for kv in cnt.most_common())))
 
-# the placed model, with its texture
+# the placed model, with its texture; front (made symmetrical) is turned so
+# its own mirror plane is the plane x = 0 through her head, facing straight on
+if NAME == 'front':
+  def rig(A, B):
+    ma, mb = A.mean(0), B.mean(0); U, S_, Wt = np.linalg.svd((B - mb).T @ (A - ma))
+    Dm = np.eye(3); Dm[2, 2] = np.sign(np.linalg.det(U @ Wt)); Rm = U @ Dm @ Wt; return Rm, mb - ma @ Rm.T
+  c_ = TV[TF].mean(1); keep = (c_[:, 2] > 0.06) & (c_[:, 1] > 0.40) & (c_[:, 1] < 0.62)
+  Sm = np.asarray(trimesh.sample.sample_surface(trimesh.Trimesh(TV, TF[keep]), 300000, seed=1)[0]); ts = cKDTree(Sm)
+  P = Sm[::30]; Mi = P * [-1, 1, 1]; A = np.diag([-1., 1, 1]); tA = np.zeros(3)
+  for _ in range(40):
+    d_, j_ = ts.query(Mi); k_ = d_ < np.percentile(d_, 90); Rm, tt = rig(Mi[k_], Sm[j_[k_]])
+    Mi = Mi @ Rm.T + tt; A = Rm @ A; tA = tA @ Rm.T + tt
+  w_, v_ = np.linalg.eig(A); n = np.real(v_[:, np.argmin(np.real(w_))]); n *= np.sign(n[0])
+  p0 = tA / 2                                  # x -> A x + tA reflects across the plane through tA/2
+  ax = np.cross(n, [1, 0, 0]); an = np.arcsin(np.linalg.norm(ax)); ax /= np.linalg.norm(ax)
+  K = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]]); Rs = np.eye(3) + np.sin(an) * K + (1 - np.cos(an)) * K @ K
+  piv = np.array([n @ p0 / n[0], 0.45, 0.0])   # a point on the plane, at about face height
+  piv[0] = (n @ p0 - n[1] * piv[1] - n[2] * piv[2]) / n[0]
+  TV = (TV - piv) @ Rs.T + [0, piv[1], piv[2]]
+  print('front: straightened by %.1f deg; its mirror plane is now x = 0' % np.degrees(an))
 out = trimesh.Trimesh(TV, TF, visual=g.visual, process=False)
 _ = out.vertex_normals                    # computed now, so the file carries them
 out.export(os.path.join(MODELS, NAME + '-head.glb'), include_normals=True)
