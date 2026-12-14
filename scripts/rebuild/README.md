@@ -44,7 +44,9 @@ from a work folder, they read and write their intermediate files there).
   the rules). Two rules over all: the head's own teeth are never morphed (they
   are hidden and replaced by the denture, moved only rigidly: the upper row
   with the skull, the lower about the jaw hinge), and no vertex moves alone:
-  `.gauss_fit` spreads every wanted move over Gaussians from 40 mm wide down
+  `.gauss_fit` spreads every wanted move over Gaussians measured along the
+  surface (heat diffusion on the welded mesh, so the lips, tongue and palate,
+  or chin and neck never pull on each other across a gap) from 40 mm wide down
   to 1.5 mm, repeating the finest until what is still wanted is under 0.3 mm
   (`fit` in the rules). `.jaw()` gives each vertex's weight for turning with
   the jaw (a bone motion; reach limits only what is added on top). Run on its own it lists the rules and checks the shapes already
@@ -58,7 +60,10 @@ from a work folder, they read and write their intermediate files there).
   of the mouth are kept in shades of pink. `public/models/teeth-setup.json` is the denture's place, the
   lower row's bite and the jaw hinge, as set by hand in `teeth.html`.
 - `talk_shapes.py`: makes `public/models/talk.bin` for `talk.html`: the jaw
-  weights and three lip shapes (lips together, round oo, wide ee), each a
-  Gaussian fit under the morph rules.
+  weights and three lip shapes, each a Gaussian fit under the morph rules:
+  lips together (with the jaw shut, the dry/wet lines, the borders of each lip
+  and its inside part, meet at a seam halfway between them and the wet sides
+  press flat), round (oo) and wide (ee). It prints a tearing check (edges
+  stretched or squashed, triangles flipped) for poses made of the shapes.
 - `head_inside_pink.py`: keeps the head's inside of the mouth in shades of
   pink (no white), in the colour image of `joi-head.glb`.

@@ -152,15 +152,15 @@ class Rules:
     out[~ok] = SV[~ok]
     return out, ok, vanish
 
-  def sigmas(self):
+  def sigmas(self, end_mm=None):
     """The Gaussian widths of a fit, in metres: from fit.start_mm, shrinking by
     fit.shrink each pass down to fit.end_mm (the finest is then repeated, see
     elastic_fit)."""
-    f = self.rules['fit']; s, out = f['start_mm'], []
-    while s > f['end_mm'] * 1.0001: out.append(s / 1000); s *= f['shrink']
-    return out + [f['end_mm'] / 1000]
+    f = self.rules['fit']; s, out = f['start_mm'], []; end = end_mm or f['end_mm']
+    while s > end * 1.0001: out.append(s / 1000); s *= f['shrink']
+    return out + [end / 1000]
 
-  def gauss_fit(self, P, R0, conf, field=None, log=print, name='fit'):
+  def gauss_fit(self, P, R0, conf, field=None, log=print, name='fit', end_mm=None):
     """Rule 2 of morphing: no vertex moves alone. The wanted change R0 (n,k; at
     the vertices with conf > 0) is spread over Gaussians, widest first: each
     pass adds the Gaussian blend of what is still wanted, then the width
@@ -170,13 +170,12 @@ class Rules:
     than its stiffness (stiff parts move as smooth blocks); field=False skips
     that (for weights rather than motions). P: points (n,3). Returns the change
     (n,k)."""
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mouth'))
-    from soft import gauss_field
+    gauss_field = self.surface_gauss
     f = self.rules['fit']
     R0 = np.asarray(R0, float); one = R0.ndim == 1
     R0 = R0.reshape(len(P), -1); k = R0.shape[1]
     D = np.zeros_like(R0); w = conf > 0
-    sig = self.sigmas(); sig += [sig[-1]] * f['max_repeats']
+    sig = self.sigmas(end_mm); sig += [sig[-1]] * f['max_repeats']
     for i, sg in enumerate(sig):
       take = np.ones(len(P)) if field is False else np.clip((sg - self.stiff) / (0.3 * self.stiff) + 1, 0, 1)   # 1 if sg >= stiff
       R = R0 - D
@@ -184,10 +183,44 @@ class Rules:
       err = np.percentile(np.linalg.norm(R[can], axis=1), 95) * 1000 if can.any() else 0
       if i >= len(sig) - f['max_repeats'] and err < f['done_mm']: break
       Rp = np.zeros((len(P), 3)); Rp[:, :k] = R
-      g, sup = gauss_field(P, Rp, conf, sg)
+      g, sup = gauss_field(Rp, conf, sg)
       D += g[:, :k] * (np.clip(sup * 3, 0, 1) * take)[:, None]
       log('  %s: %4.1f mm Gaussian, still wanted p95 %.2f mm' % (name, sg * 1000, err))
     return D.ravel() if one else D
+
+  def surface_gauss(self, R, C, sigma):
+    """Normalized Gaussian blend of R (n,3) with confidences C, where the
+    Gaussian is measured over the surface (heat diffusion on the welded mesh,
+    3 implicit steps of total time sigma^2/2), not straight through space: so
+    the upper and lower lips, the tongue and palate, or the chin and the neck
+    never pull on each other across a gap. Returns field (n,3) and support
+    (n, 0..1)."""
+    if not hasattr(self, '_heat'):
+      W = self.weld; m = W.max() + 1; Fw = W[self.F]
+      Vw = np.zeros((m, 3)); Vw[W] = self.V
+      i = np.r_[Fw[:, 0], Fw[:, 1], Fw[:, 2]]; j = np.r_[Fw[:, 1], Fw[:, 2], Fw[:, 0]]
+      ok = i != j; i, j = i[ok], j[ok]
+      L2 = np.maximum(((Vw[i] - Vw[j]) ** 2).sum(1), (2e-4) ** 2)
+      Wm = sp.coo_matrix((1 / L2, (i, j)), shape=(m, m)).tocsr()
+      Wm = Wm.maximum(Wm.T)
+      Wm.data[:] = np.minimum(Wm.data, 1 / (2e-4) ** 2)
+      # ~6 neighbours: the sum over them is about 1.5 times the Laplacian
+      self._lap = (sp.diags(np.asarray(Wm.sum(1)).ravel()) - Wm) / 1.5
+      self._heat = {}; self._m = m
+    key = round(sigma * 1e6)
+    if key not in self._heat:
+      from scipy.sparse.linalg import factorized
+      self._heat[key] = factorized((sp.identity(self._m) + (sigma ** 2 / 2 / 3) * self._lap).tocsc())
+    solve = self._heat[key]
+    W = self.weld; m = self._m
+    cnt = np.bincount(W, minlength=m).astype(float)
+    def diffuse(x):                       # x per vertex (n,) -> per vertex
+      y = np.bincount(W, x, minlength=m) / cnt
+      for _ in range(3): y = solve(y)
+      return y[W]
+    cw = diffuse(C)
+    F = np.stack([diffuse(C * R[:, k]) for k in range(R.shape[1])], 1)
+    return F / np.maximum(cw, 1e-9)[:, None], np.clip(cw, 0, 1)
 
   def elastic_fit(self, SV, targets, conf, limit=True, log=print, name='fit'):
     """Move the head (at SV) towards targets (confidence conf per vertex) with
@@ -230,7 +263,8 @@ class Rules:
     corner = np.clip((u - c0) / (c1 - c0), 0, 1); corner = corner * corner * (3 - 2 * corner)
     blend = (lips | (self.vpart == nm.index('Mouth'))) & (corner > 0)
     tgt[blend] = tgt[blend] + (0.5 - tgt[blend]) * corner[blend]
-    w = np.clip(self.gauss_fit(self.V, tgt, conf, field=False, log=lambda *_: None, name='jaw weight'), 0, 1)
+    conf[blend] *= 1 - corner[blend]          # and right at the corner, free: the fit decides
+    w = np.clip(self.gauss_fit(self.V, tgt, conf, field=False, log=lambda *_: None, name='jaw weight', end_mm=j['end_mm']), 0, 1)
     self.jaw_info = dict(slit_deg=slit, band_deg=band, upper_lip_deg=up, lower_lip_deg=lo)
     return h, w, S
 

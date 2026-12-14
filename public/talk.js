@@ -311,7 +311,7 @@ showSliders();
 pose(P);
 status.textContent = 'Ready';
 setTimeout(() => { if (status.textContent === 'Ready') status.textContent = ''; }, 2500);
-window.joiTalk = { pose, VISEMES, timeline, play, stop };
+window.joiTalk = { pose, VISEMES, timeline, play, stop, cam: (f, a) => { camera.position.set(...f); controls.target.set(...a); controls.update(); } };
 renderer.setAnimationLoop(() => {
   if (playing && playing.start !== Infinity) {
     const t = performance.now() / 1000 - playing.start;

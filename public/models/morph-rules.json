@@ -178,7 +178,7 @@
   "lower": "turns about the hinge axis (along x) by the jaw angle, 0 (shut) to openDeg (as open as the head is made)"
  },
  "fit": {
-  "rule": "No vertex is morphed alone. What a morph wants (the targets of some vertices, with a confidence each) is spread over a Gaussian: the first pass is start_mm wide, each next pass shrink times narrower down to end_mm, and the finest pass is repeated until what is still wanted (95th percentile) is under done_mm, at most max_repeats more times. A vertex takes a pass only if the pass is no finer than its part's stiff_mm.",
+  "rule": "No vertex is morphed alone. What a morph wants (the targets of some vertices, with a confidence each) is spread over a Gaussian measured along the surface (not straight through space, so lips, tongue and palate, or chin and neck never pull on each other across a gap): the first pass is start_mm wide, each next pass shrink times narrower down to end_mm, and the finest pass is repeated until what is still wanted (95th percentile) is under done_mm, at most max_repeats more times. A vertex takes a pass only if the pass is no finer than its part's stiff_mm.",
   "start_mm": 40,
   "shrink": 0.6,
   "end_mm": 1.5,
@@ -212,6 +212,8 @@
   ],
   "corner_from": 0.6,
   "corner_to": 1.0,
-  "corner_note": "At the corners of the mouth the lips meet, so there both lips (and the mouth skin) go half way with the jaw: from corner_from to corner_to of the way out from the middle (of the lips' half width) their weight eases to 0.5."
+  "corner_note": "At the corners of the mouth the lips meet, so there both lips (and the mouth skin) go half way with the jaw: from corner_from to corner_to of the way out from the middle (of the lips' half width) their weight eases to 0.5.",
+  "end_mm": 4,
+  "end_note": "The jaw weights are fitted down to 4 mm Gaussians only: a bone bends the skin smoothly."
  }
 }

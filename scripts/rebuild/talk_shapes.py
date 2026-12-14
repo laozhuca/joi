@@ -3,9 +3,10 @@
 #
 # - jaw: each vertex's weight for turning with the lower teeth about the jaw
 #   hinge (a bone motion; the weights are a Gaussian fit, widest first).
-# - lipsMeet: with the jaw shut, the lips pressed together (towards the old
-#   closed shape, mouth.bin) while the chin stays with the jaw and the skull
-#   stays still.
+# - lipsMeet: with the jaw shut, the lips closed on their dry/wet lines (the
+#   borders between each lip and its inside part): both lines meet at a seam
+#   halfway between them and the wet sides press flat against each other,
+#   while the chin stays with the jaw and the skull stays still.
 # - round (oo) and wide (ee): the lips pushed forward and together, or pulled
 #   wide and flat.
 #
@@ -27,12 +28,14 @@
 import json, os, struct, sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from morph_rules import Rules, load_shapes, MODELS
+from morph_rules import Rules, MODELS
 
 R = Rules()
 V, F, nm = R.V, R.F, R.names
 part = lambda *ps: np.isin(R.vpart, [nm.index(p) for p in ps])
-teeth = part('Teeth')
+# vertices used only by the head's teeth (hidden; the gum border is not)
+ti = nm.index('Teeth')
+teeth = R.vparts[:, ti] & (R.vparts.sum(1) == 1)
 
 print('jaw weights (Gaussian fit, %s mm)' % ', '.join('%g' % round(s * 1000, 1) for s in R.sigmas()))
 h, w, S = R.jaw()
@@ -49,24 +52,66 @@ def unturn(D, deg):
 anchors = part('Head', 'Nose', 'Ears', 'Eye Left', 'Eye Right', 'Eyelid Left', 'Eyelid Right', 'Eyeball Left', 'Eyeball Right', 'Shirt and shoulders', 'Neck')
 shapes = {}
 
-# lipsMeet: shut the jaw, then press the lips together.
+# lipsMeet: shut the jaw, then close the lips on their dry/wet lines (the
+# borders between each lip and its inside, as painted in the segments).
+# Where the lips touch is a seam halfway between the two lines; each line is
+# drawn onto the seam, and the wet insides behind it are pressed flat against
+# each other (neither crosses the seam), so the lips touch along the wet line.
+# Each round is a Gaussian fit; the skull stays still and the chin stays with
+# the jaw.
 J = Rules.turn(V, h, w, -open_deg)
-_, Dclose, gone = load_shapes()[0]
-C = V + Dclose
-T = J.copy(); conf = np.zeros(len(V))
-lips = part('Upper lip', 'Lower lip', 'Upper lip Inside', 'Lower lip Inside') & ~gone
-T[lips] = C[lips]; conf[lips] = 1
-keep = anchors | part('Chin')
-conf[keep] = 1                       # T = J there: stay with the skull / jaw
-conf[teeth] = 0
-print('lipsMeet')
-L = R.elastic_fit(J, T, conf, name='lipsMeet')
+gp = np.zeros((R.weld.max() + 1, len(nm)), bool)
+np.logical_or.at(gp, R.weld, R.vparts)
+vp = gp[R.weld]                                   # parts a vertex touches (welded)
+on = lambda a, b: vp[:, nm.index(a)] & vp[:, nm.index(b)]
+upL, loL = on('Upper lip', 'Upper lip Inside'), on('Lower lip', 'Lower lip Inside')
+print('lipsMeet: dry/wet lines of %d (upper) and %d (lower) vertices' % (upL.sum(), loL.sum()))
+def curve(m):
+  """A line's y and z against x, smoothed (by x, 2.5 mm wide)."""
+  P = J[m]; xs = np.linspace(P[:, 0].min(), P[:, 0].max(), 60)
+  wgt = np.exp(-0.5 * ((xs[:, None] - P[None, :, 0]) / 0.0025) ** 2)
+  return xs, (wgt @ P[:, 1]) / wgt.sum(1), (wgt @ P[:, 2]) / wgt.sum(1)
+cu, cl = curve(upL), curve(loL)
+def seam(x):
+  """The seam at x: halfway between the two lines (past a line's end, its last point)."""
+  y = (np.interp(x, cu[0], cu[1]) + np.interp(x, cl[0], cl[1])) / 2
+  z = (np.interp(x, cu[0], cu[2]) + np.interp(x, cl[0], cl[2])) / 2
+  return y, z
+gapu = np.interp(0, cu[0], cu[1]) - np.interp(0, cl[0], cl[1])
+print('  with the jaw shut the lines are %.1f mm apart in the middle; they meet halfway' % (gapu * 1000))
+upper_side = part('Upper lip', 'Upper lip Inside')
+lower_side = part('Lower lip', 'Lower lip Inside')
+press = 0.0002                                    # the wet sides stop this far short of the seam
+L = np.zeros_like(V); extra = np.zeros(len(V), bool); T = J.copy()
+for rnd in range(4):
+  T = J.copy(); conf = np.zeros(len(V))
+  for m in (upL, loL):
+    sy, sz = seam(J[m, 0]); T[m, 1] = sy; T[m, 2] = sz; conf[m] = 1
+  # the wet sides behind the seam that crossed it last round: held at the seam
+  P = J + L; sy, sz = seam(P[:, 0])
+  behind = P[:, 2] < sz + 0.001
+  cross_u = upper_side & behind & (P[:, 1] < sy + press) & ~upL
+  cross_l = lower_side & behind & (P[:, 1] > sy - press) & ~loL
+  extra |= cross_u | cross_l
+  T[extra] = P[extra]
+  T[extra & upper_side, 1] = np.maximum(P[extra & upper_side, 1], sy[extra & upper_side] + press)
+  T[extra & lower_side, 1] = np.minimum(P[extra & lower_side, 1], sy[extra & lower_side] - press)
+  T[extra] = np.where(np.isfinite(T[extra]), T[extra], J[extra]); conf[extra] = 1
+  keep = anchors | part('Chin')
+  conf[keep] = 1                                  # T = J there
+  conf[teeth] = 0
+  L = R.elastic_fit(J, T, conf, name='lipsMeet round %d' % (rnd + 1), log=lambda *_: None)
+  P = J + L; sy, sz = seam(P[:, 0]); behind = P[:, 2] < sz + 0.001
+  nu = (upper_side & behind & (P[:, 1] < sy - 0.0005) & ~upL).sum(); nl = (lower_side & behind & (P[:, 1] > sy + 0.0005) & ~loL).sum()
+  miss = np.r_[np.linalg.norm((J + L)[upL | loL] - T[upL | loL], axis=1)] * 1000
+  print('  round %d: lines off the seam p95 %.2f mm; wet vertices across the seam: upper %d, lower %d' % (rnd + 1, np.percentile(miss, 95), nu, nl))
+  if nu + nl == 0: break
 L[teeth] = 0
 shapes['lipsMeet'] = unturn(L, open_deg)   # the shape in the open pose: turned forward with the jaw
 R.check(L, gone=teeth, name='lipsMeet (on top of the shut jaw)')
 
 # round and wide: about the mouth's middle, in the open pose
-lipv = part('Upper lip', 'Lower lip', 'Upper lip Inside', 'Lower lip Inside')
+lipv = part('Upper lip', 'Lower lip')   # the dry lips; their wet insides follow (the fit spreads it)
 c = V[lipv].mean(0); hw = np.abs(V[lipv, 0] - c[0]).max()
 def lip_shape(name, sx, sy, fwd_mid, fwd_corner):
   T = V.copy(); conf = np.zeros(len(V))
@@ -83,6 +128,30 @@ def lip_shape(name, sx, sy, fwd_mid, fwd_corner):
   return D
 shapes['round'] = lip_shape('round (oo)', 0.72, 0.85, 0.005, 0.002)
 shapes['wide'] = lip_shape('wide (ee)', 1.12, 0.8, 0.0, -0.002)
+
+# tearing check: in poses made of the shapes, how much edges stretch and how
+# many triangles flip over (against the head's own pose)
+def quality(P, name):
+  shown = R.tri != ti                             # the head's teeth triangles are hidden
+  E = np.r_[F[shown][:, [0, 1]], F[shown][:, [1, 2]], F[shown][:, [2, 0]]]
+  l0 = np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1); l1 = np.linalg.norm(P[E[:, 0]] - P[E[:, 1]], axis=1)
+  r = l1 / np.maximum(l0, 1e-7); live = l0 > 1e-6
+  n0 = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]); n1 = np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]])
+  flip = ((n0 * n1).sum(1) < 0) & shown & (np.linalg.norm(n0, axis=1) > 1e-12)
+  quality.where = (flip, r, E, live)
+  print('  %-26s edges x%.2f-x%.2f (0.1-99.9%%), %d stretched over x3, %d squashed under x0.2, %d triangles flipped' % (
+    name, *np.percentile(r[live], [0.1, 99.9]), (r[live] > 3).sum(), (r[live] < 0.2).sum(), flip.sum()))
+  if flip.sum() or (r[live] > 3).sum():
+    import collections
+    bad = collections.Counter(nm[t] for t in R.tri[flip]) + collections.Counter(nm[R.vpart[v]] for v in E[live & ((r > 3) | (r < 0.2)), 0])
+    print('    where:', ', '.join('%s %d' % kv for kv in bad.most_common(5)))
+print('tearing check')
+shut = lambda D: Rules.turn(V + D, h, w, -open_deg)
+quality(shut(0 * V), 'jaw shut')
+quality(shut(shapes['lipsMeet']), 'jaw shut + lips together')
+quality(V + shapes['round'], 'open + round')
+quality(V + shapes['wide'], 'open + wide')
+quality(Rules.turn(V + shapes['round'], h, w, 8 - open_deg), 'o (8 deg + round)')
 
 # normals: of each shape (in the open pose), welded across the texture seams
 weld = R.weld
