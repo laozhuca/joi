@@ -71,6 +71,14 @@
   {
    "name": "Eye Right",
    "color": "#4361ee"
+  },
+  {
+   "name": "Upper lip Inside",
+   "color": "#80ed99"
+  },
+  {
+   "name": "Lower lip Inside",
+   "color": "#0516ff"
   }
  ]
 }

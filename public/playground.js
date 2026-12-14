@@ -97,6 +97,9 @@ if (!geo.boundingBox) geo.computeBoundingBox();
 // One mesh per part, made when first needed, sharing the head's vertices. Each
 // has room for every triangle, so repainting only rewrites its index.
 const meshes = [];
+// The tinted texture: white (the texture as it is) mixed 45 % towards the
+// part's colour.
+function setBlend(u, color) { u.blended.color.set('#ffffff').lerp(new THREE.Color(color), 0.45); }
 function meshFor(k) {
   if (meshes[k]) return meshes[k];
   const g = new THREE.BufferGeometry();
@@ -109,8 +112,12 @@ function meshFor(k) {
   const textured = head.material.clone();
   textured.side = THREE.DoubleSide;
   const tinted = new THREE.MeshStandardMaterial({ color: parts[k].color, roughness: 0.6, side: THREE.DoubleSide });
+  // the texture with the part's colour washed over it
+  const blended = head.material.clone();
+  blended.side = THREE.DoubleSide;
   const mesh = new THREE.Mesh(g, tinted);
-  mesh.userData = { textured, tinted, tris: new Int32Array(nTri), count: 0 };
+  mesh.userData = { textured, tinted, blended, tris: new Int32Array(nTri), count: 0 };
+  setBlend(mesh.userData, parts[k].color);
   scene.add(mesh);
   return (meshes[k] = mesh);
 }
@@ -202,6 +209,7 @@ function pick(k) {
 function recolour(k, color) {
   parts[k].color = color;
   meshFor(k).userData.tinted.color.set(color);
+  setBlend(meshFor(k).userData, color);
   rows[k].querySelector('.sw').style.background = color;
 }
 
@@ -326,10 +334,14 @@ rebuild();
 renderPanel();
 pick(parts.findIndex((p) => !p.gone));
 
-const tint = document.getElementById('tint');
+const look = document.getElementById('look');
+const STORE_LOOK = 'joi-playground-segments-look';
+look.value = localStorage.getItem(STORE_LOOK) || 'seg';
+if (!look.value) look.value = 'seg';
+look.addEventListener('change', () => { localStorage.setItem(STORE_LOOK, look.value); look.blur(); });
 const wire = document.getElementById('wire');
 const ghost = document.getElementById('rest-ghost');
-for (const el of [tint, wire, ghost]) el.addEventListener('change', apply);
+for (const el of [look, wire, ghost]) el.addEventListener('change', apply);
 const setAll = (on) => { parts.forEach((p) => { p.shown = on; }); boxes.forEach((b) => { if (b) b.checked = on; }); apply(); };
 document.getElementById('all').onclick = () => setAll(true);
 document.getElementById('none').onclick = () => setAll(false);
@@ -342,7 +354,8 @@ function apply() {
     const faint = !!p && !p.gone && !on && ghost.checked;
     mesh.visible = on || faint;
     mesh.userData.faint = faint;
-    const mat = tint.checked ? mesh.userData.tinted : mesh.userData.textured;
+    const u = mesh.userData;
+    const mat = look.value === 'tex' ? u.textured : look.value === 'blend' ? u.blended : u.tinted;
     mat.wireframe = wire.checked;
     mat.transparent = faint;
     mat.opacity = faint ? 0.15 : 1;
@@ -472,7 +485,7 @@ function undo() {
   for (let i = 0; i < ch.length; i += 2) labels[ch[i]] = ch[i + 1];
   if (s.parts) {
     parts = s.parts.map((p, k) => ({ ...p, shown: parts[k]?.shown ?? true }));
-    parts.forEach((p, k) => { if (meshes[k]) meshes[k].userData.tinted.color.set(p.color); });
+    parts.forEach((p, k) => { if (meshes[k]) { meshes[k].userData.tinted.color.set(p.color); setBlend(meshes[k].userData, p.color); } });
   }
   target = parts[s.target] && !parts[s.target].gone ? s.target : parts.findIndex((p) => !p.gone);
   if (paint.checked && !parts[target].shown) parts[target].shown = true;
@@ -514,7 +527,7 @@ resetBtn.onclick = () => {
   parts.forEach((p, k) => { if (meshes[k]) meshes[k].userData.count = 0; });
   parts = fresh();
   labels.set(original);
-  parts.forEach((p, k) => { if (meshes[k]) meshes[k].userData.tinted.color.set(p.color); });
+  parts.forEach((p, k) => { if (meshes[k]) { meshes[k].userData.tinted.color.set(p.color); setBlend(meshes[k].userData, p.color); } });
   target = 0;
   rebuild(); apply(); renderPanel(); save();
 };
@@ -611,7 +624,7 @@ async function saveForClaude(auto) {
 function load(list, lab, steps = [], tgt = 0) {
   parts = list.map((p) => ({ name: String(p.name), color: String(p.color), shown: true, gone: !!p.gone }));
   labels.set(lab);
-  parts.forEach((p, k) => { if (meshes[k]) meshes[k].userData.tinted.color.set(p.color); });
+  parts.forEach((p, k) => { if (meshes[k]) { meshes[k].userData.tinted.color.set(p.color); setBlend(meshes[k].userData, p.color); } });
   undoStack.length = 0;
   undoStack.push(...steps);
   storeUndo();
@@ -672,6 +685,11 @@ addEventListener('keydown', (ev) => {
   if (ev.target instanceof HTMLInputElement && !['checkbox', 'range'].includes(ev.target.type)) return;
   if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); undo(); }
   else if (ev.key.toLowerCase() === 'p' && !ev.ctrlKey && !ev.metaKey) setPaint(!paint.checked);
+  else if (ev.key.toLowerCase() === 't' && !(ev.target instanceof HTMLSelectElement) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+    const o = [...look.options].map((x) => x.value);
+    look.value = o[(o.indexOf(look.value) + 1) % o.length];
+    look.dispatchEvent(new Event('change'));
+  }
 });
 
 function showStatus() {

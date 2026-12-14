@@ -7,6 +7,14 @@
   "Lower lip": [
    "Lower lip"
   ],
+  "Upper lip Inside": [
+   "Upper lip Inside",
+   "Upper lip"
+  ],
+  "Lower lip Inside": [
+   "Lower lip Inside",
+   "Lower lip"
+  ],
   "Teeth": [
    "Teeth"
   ],
@@ -104,6 +112,18 @@
    "stiff_mm": 1.5,
    "head_motion": "rigid"
   },
+  "Upper lip Inside": {
+   "elasticity": 1.0,
+   "reach_mm": 40,
+   "stiff_mm": 1.5,
+   "head_motion": "rigid"
+  },
+  "Lower lip Inside": {
+   "elasticity": 1.0,
+   "reach_mm": 40,
+   "stiff_mm": 1.5,
+   "head_motion": "rigid"
+  },
   "Inside the mouth": {
    "elasticity": 1.0,
    "reach_mm": 40,
@@ -146,7 +166,8 @@
   "Teeth": "Replaced by the denture (see teeth): hidden, never morphed. The rows are moved only rigidly: the upper with the skull, the lower about the jaw hinge.",
   "Eyeballs": "Rigid: the painted eyeballs never stretch. The eyes look around by turning the separate 3D eyeballs.",
   "Shirt and shoulders": "Not in your list: kept still, the anchor the neck stretches from (the shrug still lifts the shoulders).",
-  "Lips, inside the mouth, eyelids": "Not given an elasticity in your list: as elastic as the skin they sit in (mouth, eyes). Lips and the inside of the mouth reach 40 mm because closing the open mouth moves the lower lip about 38 mm."
+  "Lips, inside the mouth, eyelids": "Not given an elasticity in your list: as elastic as the skin they sit in (mouth, eyes). Lips and the inside of the mouth reach 40 mm because closing the open mouth moves the lower lip about 38 mm.",
+  "Lips inside": "The wet inner side of each lip (from the dry/wet line inwards). It may land on its own part or on the same lip (upper on upper, lower on lower), so the wet line can roll out onto the lip; the lips themselves stay on their own part. As elastic as the lips."
  },
  "teeth": {
   "rule": "The head's Teeth triangles are hidden and never morphed. The teeth are the separate denture models/parts/teeth.glb, placed by the setup file: the upper row is fixed to the skull, the lower row only turns about the jaw hinge (rotation and translation, never a change of shape).",
@@ -168,6 +189,7 @@
   "rule": "Opening the mouth is a bone motion, not a morph: each vertex turns about the hinge with the lower teeth by its jaw weight (0 to 1). The weights are set on the parts below and spread over the rest by the Gaussian fit, so the face and neck bend smoothly. reach_mm limits only what other morphs add on top of the jaw's turn.",
   "moves": [
    "Lower lip",
+   "Lower lip Inside",
    "Chin"
   ],
   "still": [
@@ -181,6 +203,7 @@
    "Eyeball Right",
    "Ears",
    "Upper lip",
+   "Upper lip Inside",
    "Shirt and shoulders"
   ],
   "by_slit": [

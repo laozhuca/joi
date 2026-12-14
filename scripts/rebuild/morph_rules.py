@@ -200,8 +200,8 @@ class Rules:
     """The jaw as a bone (rule: the teeth are the separate denture, and the
     lower row turns about the hinge). Returns the hinge point, the axis (x)
     and each vertex's jaw weight: 1 turns fully with the lower teeth, 0 stays
-    with the skull. Lower lip and chin are 1; skull, nose, eyes, ears, upper
-    lip and the shirt are 0; inside the mouth and the mouth's skin go by
+    with the skull. Lower lip (and its inside) and chin are 1; skull, nose,
+    eyes, ears, upper lip (and its inside) and the shirt are 0; inside the mouth and the mouth's skin go by
     which side of the mouth's slit they are on (seen from the hinge); the
     rest (face, neck) are left free, and the weights are spread over them by
     the same Gaussian fit, widest first."""
@@ -216,13 +216,14 @@ class Rules:
     ang = lambda P: np.degrees(np.arctan2(-(P[:, 1] - h[1]), P[:, 2] - h[2]))   # 0 straight ahead, + downward
     A = ang(self.V)
     mid = np.abs(self.V[:, 0] - h[0]) < 0.006
-    up = A[(self.vpart == nm.index('Upper lip')) & mid].max(); lo = A[(self.vpart == nm.index('Lower lip')) & mid].min()
+    of = lambda *ps: np.isin(self.vpart, [nm.index(p) for p in ps if p in nm])
+    up = A[of('Upper lip', 'Upper lip Inside') & mid].max(); lo = A[of('Lower lip', 'Lower lip Inside') & mid].min()
     slit, band = (up + lo) / 2, max((lo - up) / 2, 0.5)
     for p in j['by_slit']:
       vs = self.vpart == nm.index(p)
       tgt[vs] = np.clip((A[vs] - slit) / band * 0.5 + 0.5, 0, 1); conf[vs] = 1
     # the corners of the mouth, where the lips meet, go half way with the jaw
-    lips = np.isin(self.vpart, [nm.index('Upper lip'), nm.index('Lower lip')])
+    lips = of('Upper lip', 'Lower lip', 'Upper lip Inside', 'Lower lip Inside')
     cx = self.V[lips, 0].mean(); hw = np.abs(self.V[lips, 0] - cx).max()
     u = np.abs(self.V[:, 0] - cx) / hw
     c0, c1 = j['corner_from'], j['corner_to']

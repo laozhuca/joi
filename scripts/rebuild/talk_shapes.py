@@ -39,7 +39,7 @@ h, w, S = R.jaw()
 w[teeth] = 0                         # never moved: the denture replaces them
 open_deg = S['openDeg']
 print('  slit %.1f deg below the hinge (upper lip edge %.1f, lower %.1f)' % (R.jaw_info['slit_deg'], R.jaw_info['upper_lip_deg'], R.jaw_info['lower_lip_deg']))
-for p in ('Lower lip', 'Chin', 'Mouth', 'Face', 'Neck', 'Inside the mouth', 'Upper lip'):
+for p in ('Lower lip', 'Chin', 'Mouth', 'Face', 'Neck', 'Inside the mouth', 'Upper lip', 'Upper lip Inside', 'Lower lip Inside'):
   vs = part(p); print('  %-18s weight median %.2f, 5-95%% %.2f-%.2f' % (p, np.median(w[vs]), *np.percentile(w[vs], [5, 95])))
 
 def unturn(D, deg):
@@ -54,7 +54,7 @@ J = Rules.turn(V, h, w, -open_deg)
 _, Dclose, gone = load_shapes()[0]
 C = V + Dclose
 T = J.copy(); conf = np.zeros(len(V))
-lips = part('Upper lip', 'Lower lip') & ~gone
+lips = part('Upper lip', 'Lower lip', 'Upper lip Inside', 'Lower lip Inside') & ~gone
 T[lips] = C[lips]; conf[lips] = 1
 keep = anchors | part('Chin')
 conf[keep] = 1                       # T = J there: stay with the skull / jaw
@@ -66,7 +66,7 @@ shapes['lipsMeet'] = unturn(L, open_deg)   # the shape in the open pose: turned 
 R.check(L, gone=teeth, name='lipsMeet (on top of the shut jaw)')
 
 # round and wide: about the mouth's middle, in the open pose
-lipv = part('Upper lip', 'Lower lip')
+lipv = part('Upper lip', 'Lower lip', 'Upper lip Inside', 'Lower lip Inside')
 c = V[lipv].mean(0); hw = np.abs(V[lipv, 0] - c[0]).max()
 def lip_shape(name, sx, sy, fwd_mid, fwd_corner):
   T = V.copy(); conf = np.zeros(len(V))
