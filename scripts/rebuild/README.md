@@ -66,5 +66,17 @@ from a work folder, they read and write their intermediate files there).
   and its inside part, meet at a seam halfway between them and the wet sides
   press flat), round (oo) and wide (ee). It prints a tearing check (edges
   stretched or squashed, triangles flipped) for poses made of the shapes.
+- `closed_target.py`: places the closed-mouth target model on the head. The
+  target was made from the original source picture edited by Gemini's image
+  model (nano banana, `gemini-2.5-flash-image`) to close her mouth, with a
+  render of the head's closed pose as reference (`targets/closed-nano-banana.png`),
+  then turned into a coloured 3D model by Meshy image-to-3D with the head's
+  settings (`targets/closed-meshy.glb`). It is scaled and placed by a search
+  and an ICP on the skull, nose, ears and eyes, and saved as
+  `targets/closed-meshy-aligned.npz`. `talk_shapes.py` morphs "lips together"
+  onto it under the morph rules (outer lips, mouth skin and chin aim at it;
+  the wet insides follow and may map to nothing; the dry/wet lines stay on
+  their seam so the lips stay shut; Gaussians down to 4 mm, so it takes the
+  target's shape but not its noise).
 - `head_inside_pink.py`: keeps the head's inside of the mouth in shades of
   pink (no white), in the colour image of `joi-head.glb`.

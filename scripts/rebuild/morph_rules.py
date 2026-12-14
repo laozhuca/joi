@@ -222,10 +222,10 @@ class Rules:
     F = np.stack([diffuse(C * R[:, k]) for k in range(R.shape[1])], 1)
     return F / np.maximum(cw, 1e-9)[:, None], np.clip(cw, 0, 1)
 
-  def elastic_fit(self, SV, targets, conf, limit=True, log=print, name='fit'):
+  def elastic_fit(self, SV, targets, conf, limit=True, log=print, name='fit', end_mm=None):
     """Move the head (at SV) towards targets (confidence conf per vertex) with
     a Gaussian fit (gauss_fit), then ease each vertex's step into its reach."""
-    D = self.gauss_fit(SV, targets - SV, conf, log=log, name=name)
+    D = self.gauss_fit(SV, targets - SV, conf, log=log, name=name, end_mm=end_mm)
     return self.limit(D) if limit else D
 
   # ---- the jaw ---------------------------------------------------------------

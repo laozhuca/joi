@@ -6,7 +6,8 @@
 # - lipsMeet: with the jaw shut, the lips closed on their dry/wet lines (the
 #   borders between each lip and its inside part): both lines meet at a seam
 #   halfway between them and the wet sides press flat against each other,
-#   while the chin stays with the jaw and the skull stays still.
+#   while the chin stays with the jaw and the skull stays still; then, if
+#   there is a closed-mouth target (closed_target.py), morphed onto it.
 # - round (oo) and wide (ee): the lips pushed forward and together, or pulled
 #   wide and flat.
 #
@@ -66,9 +67,9 @@ vp = gp[R.weld]                                   # parts a vertex touches (weld
 on = lambda a, b: vp[:, nm.index(a)] & vp[:, nm.index(b)]
 upL, loL = on('Upper lip', 'Upper lip Inside'), on('Lower lip', 'Lower lip Inside')
 print('lipsMeet: dry/wet lines of %d (upper) and %d (lower) vertices' % (upL.sum(), loL.sum()))
-def curve(m):
-  """A line's y and z against x, smoothed (by x, 2.5 mm wide)."""
-  P = J[m]; xs = np.linspace(P[:, 0].min(), P[:, 0].max(), 60)
+def curve(m, at=None):
+  """A line's y and z against x, smoothed (by x, 2.5 mm wide), at J or at."""
+  P = (J if at is None else at)[m]; xs = np.linspace(P[:, 0].min(), P[:, 0].max(), 60)
   wgt = np.exp(-0.5 * ((xs[:, None] - P[None, :, 0]) / 0.0025) ** 2)
   return xs, (wgt @ P[:, 1]) / wgt.sum(1), (wgt @ P[:, 2]) / wgt.sum(1)
 cu, cl = curve(upL), curve(loL)
@@ -106,6 +107,48 @@ for rnd in range(4):
   miss = np.r_[np.linalg.norm((J + L)[upL | loL] - T[upL | loL], axis=1)] * 1000
   print('  round %d: lines off the seam p95 %.2f mm; wet vertices across the seam: upper %d, lower %d' % (rnd + 1, np.percentile(miss, 95), nu, nl))
   if nu + nl == 0: break
+# Then onto the closed-mouth target (targets/closed-meshy-aligned.npz, see
+# closed_target.py), if there is one: re-placed locally on the nose and the
+# face round the mouth, the lips, mouth skin and chin land on it by the rules
+# (lips on lips, wet insides on their insides or lips, or nowhere), the skull
+# stays, and the move is one more Gaussian fit on top of the lips' seam.
+tgt = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'targets', 'closed-meshy-aligned.npz')
+if os.path.exists(tgt):
+  from scipy.spatial import cKDTree
+  z = np.load(tgt); TV, TF = z['V'].astype(float), z['F']
+  SV = J + L
+  mc = SV[part('Upper lip', 'Lower lip')].mean(0)
+  loc = part('Nose', 'Face', 'Eye Left', 'Eye Right') & (np.linalg.norm(SV - mc, axis=1) < 0.06)
+  for _ in range(40):                         # rigid ICP of the target onto our face round the mouth
+    d, j = cKDTree(TV).query(SV[loc]); k = d < np.percentile(d, 85)
+    A, B = SV[loc][k], TV[j[k]]; ma, mb = A.mean(0), B.mean(0)
+    U, _, Wt = np.linalg.svd((B - mb).T @ (A - ma)); Dg = np.eye(3); Dg[2, 2] = np.sign(np.linalg.det(U @ Wt))
+    Rm = U @ Dg @ Wt; TV = (TV - (mb - ma @ Rm.T)) @ Rm
+  d, _ = cKDTree(TV).query(SV[loc])
+  print('closed target: round the mouth it sits %.2f mm (median) from our face' % (np.median(d) * 1000))
+  # matched again after each round (the nearest place moves as the lips do);
+  # only the outer lips, the mouth's skin and the chin aim at it (the wet
+  # insides follow), and the Gaussians stop at end_mm: the target's shape,
+  # not its triangle-level noise
+  labels = R.label_target(TV, TF, SV)
+  aim = part('Upper lip', 'Lower lip', 'Mouth', 'Chin')
+  Dt = np.zeros_like(V)
+  for rnd, end in enumerate((12, 8, 5, 4)):
+    Pm, ok, van = R.match(SV + Dt, TV, TF, labels)
+    conf = np.zeros(len(V)); conf[aim & ok] = 1
+    Pm[anchors] = SV[anchors]; conf[anchors] = 1; conf[teeth] = 0
+    # the lips stay shut: both dry/wet lines held on the seam halfway between them
+    cu, cl = curve(upL, SV + Dt), curve(loL, SV + Dt)
+    for m in (upL, loL):
+      Pm[m] = (SV + Dt)[m]; Pm[m, 1], Pm[m, 2] = seam((SV + Dt)[m, 0]); conf[m] = 1
+    Dt = Dt + R.elastic_fit(SV + Dt, Pm, conf, name='closed target', log=lambda *_: None, end_mm=end, limit=False)
+  Dt = R.limit(Dt)
+  cu, cl = curve(upL, SV + Dt), curve(loL, SV + Dt)
+  print('  the lines are then %.2f mm apart at most (they stay shut)' % (np.abs(np.r_[np.interp(np.linspace(-0.02, 0.02, 41), cu[0], cu[1]) - np.interp(np.linspace(-0.02, 0.02, 41), cl[0], cl[1])]).max() * 1000))
+  miss = np.linalg.norm(SV + Dt - Pm, axis=1)[conf > 0] * 1000
+  print('  morphed onto it: still off median %.2f mm, p95 %.2f mm (shape only, Gaussians down to 4 mm)' % (np.median(miss), np.percentile(miss, 95)))
+  print('  %d wet-lip vertices would map to nothing (pressed together)' % (van & part('Upper lip Inside', 'Lower lip Inside')).sum())
+  L = L + Dt
 L[teeth] = 0
 shapes['lipsMeet'] = unturn(L, open_deg)   # the shape in the open pose: turned forward with the jaw
 R.check(L, gone=teeth, name='lipsMeet (on top of the shut jaw)')
