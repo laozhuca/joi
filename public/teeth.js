@@ -32,7 +32,7 @@ const DEFAULTS = {
 const CONTROLS = [
   ['Teeth (both rows)', [
     ['x', 'Left/right', -20, 20, 0.1, 'mm'], ['y', 'Height', 400, 480, 0.1, 'mm'], ['z', 'Forward', 60, 160, 0.1, 'mm'],
-    ['pitch', 'Tilt', -30, 30, 0.1, '°'], ['yaw', 'Turn', -20, 20, 0.1, '°'], ['roll', 'Roll', -20, 20, 0.1, '°'],
+    ['pitch', 'Tilt', -90, 90, 0.1, '°'], ['yaw', 'Turn', -20, 20, 0.1, '°'], ['roll', 'Roll', -20, 20, 0.1, '°'],
     ['size', 'Size', 50, 150, 0.5, '%'], ['width', 'Width', 70, 130, 0.5, '%'], ['depth', 'Depth', 70, 130, 0.5, '%'],
   ]],
   ['Lower row, mouth shut', [
