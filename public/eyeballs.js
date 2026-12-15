@@ -34,12 +34,13 @@ const CX = FRONT ? 0 : 3;   // mm
 const DEFAULTS = FRONT ? {
   // a sphere fitted to the frontal model's painted eyeballs (both sides, mirrored)
   link: true, gazeX: 0, gazeY: 0,
-  Lx: -52.4, Ly: 546.3, Lz: 108.6, Lsize: 28.4, Liris: 16, Lyaw: 0, Lpitch: 0,
-  Rx: 52.4, Ry: 546.3, Rz: 108.6, Rsize: 28.4, Riris: 16, Ryaw: 0, Rpitch: 0,
+  white: 50, whiteLight: 88,
+  Lx: -52.8, Ly: 546.6, Lz: 108.7, Lsize: 28.4, Liris: 16, Lyaw: 0, Lpitch: 0,
+  Rx: 52.8, Ry: 546.6, Rz: 108.7, Rsize: 28.4, Riris: 16, Ryaw: 0, Rpitch: 0,
 } : {
   // a sphere fitted to each of her head's painted eyeballs (she is not quite
   // symmetrical, so the two are not linked)
-  link: false, gazeX: 0, gazeY: 0,
+  link: false, gazeX: 0, gazeY: 0, white: 50, whiteLight: 88,
   Lx: -52.7, Ly: 547.8, Lz: 108.8, Lsize: 28.7, Liris: 16.3, Lyaw: 0, Lpitch: 0,
   Rx: 54.3, Ry: 548.6, Rz: 99.7, Rsize: 29.5, Riris: 16.2, Ryaw: 0, Rpitch: 0,
 };
@@ -139,6 +140,7 @@ function regroup() {
   geo.setIndex([...a, ...b]); geo.clearGroups(); geo.addGroup(0, a.length, 0); geo.addGroup(a.length, b.length, 1);
 }
 // each part's vertices
+const rad = THREE.MathUtils.degToRad;
 const partVerts = {};
 {
   const seen = names.map(() => new Uint8Array(n));
@@ -161,24 +163,72 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 const eyeBase = eyeSrc.geometry.clone();
 let rMax = 0;
 { const p = eyeBase.attributes.position; for (let k = 0; k < p.count; k++) rMax = Math.max(rMax, Math.hypot(p.getX(k), p.getY(k), p.getZ(k))); }
+// The whites: the model's are whiter than the head's painted ones. Each is
+// sampled from its texture (the head's: its Eyeball parts, the lighter half,
+// which leaves out the iris; the model's: beyond 40 degrees from the front),
+// and the model's white is tinted towards the head's (white: how far, 0 to
+// 100 %, the colour only, as the head's are in shade; whiteLight: their
+// lightness, in %) by vertex colour, fading to none at the iris.
+function sampler(tex) {
+  const img = tex?.image; if (!img) return null;
+  const W = img.width, H = img.height, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0);
+  const d = ctx.getImageData(0, 0, W, H).data, flip = tex.flipY;
+  const lin = (x) => (x / 255) ** 2.2;
+  return (u, v) => {
+    const x = Math.min(W - 1, Math.max(0, Math.floor((u - Math.floor(u)) * W)));
+    const vv = v - Math.floor(v), y = Math.min(H - 1, Math.max(0, Math.floor((flip ? 1 - vv : vv) * H)));
+    const i = 4 * (y * W + x); return [lin(d[i]), lin(d[i + 1]), lin(d[i + 2])];
+  };
+}
+function average(cols) { const a = [0, 0, 0]; for (const c of cols) for (let k = 0; k < 3; k++) a[k] += c[k] / cols.length; return a; }
+const WHITE = (() => {
+  const hs = sampler(headSrc.material.map), uv = geo.attributes.uv;
+  const ms = sampler(irisTex ?? eyeSrc.material.map), muv = eyeBase.attributes.uv, mp = eyeBase.attributes.position;
+  if (!hs || !uv || !ms || !muv) return null;
+  const cols = [];
+  for (const p of ['Eyeball Left', 'Eyeball Right']) for (const v of partVerts[p] ?? []) cols.push(hs(uv.getX(v), uv.getY(v)));
+  const L = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  cols.sort((a, b) => L(b) - L(a));
+  const head = average(cols.slice(0, Math.max(1, Math.floor(cols.length / 2))));
+  const mc = [];
+  for (let k = 0; k < mp.count; k++) {
+    const x = mp.getX(k), y = mp.getY(k), z = mp.getZ(k);
+    if (Math.acos(Math.min(1, Math.max(-1, z / (Math.hypot(x, y, z) || 1)))) > rad(40)) mc.push(ms(muv.getX(k), muv.getY(k)));
+  }
+  const model = average(mc);
+  return { head, model, ratio: head.map((h, k) => Math.min(1.5, h / Math.max(1e-4, model[k]))) };
+})();
+const hex = (c) => '#' + c.map((x) => Math.round(255 * Math.min(1, x) ** (1 / 2.2)).toString(16).padStart(2, '0')).join('');
 function eyeballGeometry(irisDeg) {
   const g = eyeBase.clone(), p = g.attributes.position, k0 = irisDeg / MODEL_IRIS;
+  const col = new Float32Array(p.count * 3), t = (P.white ?? 100) / 100, light = (P.whiteLight ?? 100) / 100;
+  // the head's colour without its lightness (its whites are shaded): the
+  // ratio scaled to keep the model's own brightness, then the lightness on top
+  const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  const hue = WHITE ? WHITE.ratio.map((r) => r / lum(WHITE.ratio)) : [1, 1, 1];
+  const tint = hue.map((r) => (1 + (r - 1) * t) * light);
   for (let k = 0; k < p.count; k++) {
     const x = p.getX(k), y = p.getY(k), z = p.getZ(k), l = Math.hypot(x, y, z) || 1;
     const th = Math.acos(Math.min(1, Math.max(-1, z / l))), deg = th * 180 / Math.PI;
     const th2 = th * (k0 + (1 - k0) * smooth(Math.max(irisDeg, MODEL_IRIS) * 0.95, 70, deg)), ph = Math.atan2(y, x), r = l / rMax;
     p.setXYZ(k, r * Math.sin(th2) * Math.cos(ph), r * Math.sin(th2) * Math.sin(ph), r * Math.cos(th2));
+    // the white only: none on the iris (the model's own iris is within ~27 degrees)
+    const w = smooth(MODEL_IRIS * 1.0, MODEL_IRIS * 1.35, deg);
+    for (let c = 0; c < 3; c++) col[3 * k + c] = 1 + (tint[c] - 1) * w;
   }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.computeVertexNormals();
   return g;
 }
 const eyeMat = eyeSrc.material.clone();
-if (irisTex) { eyeMat.map = irisTex; eyeMat.needsUpdate = true; }
+if (irisTex) eyeMat.map = irisTex;
+eyeMat.vertexColors = true; eyeMat.needsUpdate = true;
 const tintMat = new THREE.MeshStandardMaterial({ color: '#4aa8ff', roughness: 0.4 });
 const eyes = {};
 for (const s of ['L', 'R']) {
   const mesh = new THREE.Mesh(eyeballGeometry(P[s + 'iris']), eyeMat);
-  mesh.userData.iris = P[s + 'iris'];
+  mesh.userData.key = `${P[s + 'iris']}/${P.white}/${P.whiteLight}`;
   mesh.rotation.order = 'YXZ';
   // a line from the centre along where it looks
   const ray = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 3)]), new THREE.LineDashedMaterial({ color: '#ffd166', dashSize: 0.1, gapSize: 0.08, depthTest: false }));
@@ -186,13 +236,13 @@ for (const s of ['L', 'R']) {
   scene.add(mesh);
   eyes[s] = { mesh, ray };
 }
-const rad = THREE.MathUtils.degToRad;
 
 function update() {
   mirror();
   for (const s of ['L', 'R']) {
     const { mesh } = eyes[s];
-    if (mesh.userData.iris !== P[s + 'iris']) { mesh.geometry.dispose(); mesh.geometry = eyeballGeometry(P[s + 'iris']); mesh.userData.iris = P[s + 'iris']; }
+    const key = `${P[s + 'iris']}/${P.white}/${P.whiteLight}`;
+    if (mesh.userData.key !== key) { mesh.geometry.dispose(); mesh.geometry = eyeballGeometry(P[s + 'iris']); mesh.userData.key = key; }
     mesh.position.set(P[s + 'x'] / 1000, P[s + 'y'] / 1000, P[s + 'z'] / 1000);
     mesh.scale.setScalar(P[s + 'size'] / 1000);
     const out = s === 'L' ? -1 : 1;     // outwards: away from her middle
@@ -296,6 +346,17 @@ const linkRow = document.createElement('label');
 linkRow.innerHTML = '<input type="checkbox" id="link"> Link both eyes (the right is the left mirrored)';
 box.appendChild(linkRow);
 const linkBox = linkRow.querySelector('input');
+{
+  const h = document.createElement('h2');
+  h.innerHTML = '<span>Whites (both eyes)</span><button>Reset</button>';
+  box.appendChild(h);
+  h.querySelector('button').onclick = () => { remember(); P.white = DEFAULTS.white; P.whiteLight = DEFAULTS.whiteLight; commit(); refresh(); };
+  slider('white', 'Colour of the head\'s', 0, 100, 1, '%', box);
+  slider('whiteLight', 'Lightness', 50, 130, 1, '%', box);
+  const note = document.createElement('div'); note.className = 'hint';
+  note.innerHTML = WHITE ? `The head's painted white <span style="display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;background:${hex(WHITE.head)}"></span>, the model's <span style="display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;background:${hex(WHITE.model)}"></span>.` : 'Could not read the textures to compare the whites.';
+  box.appendChild(note);
+}
 linkBox.checked = !!P.link;
 linkBox.onchange = () => { remember(); P.link = linkBox.checked; update(); refresh(); commit(); };
 for (const s of ['L', 'R']) {
