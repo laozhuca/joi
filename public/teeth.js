@@ -50,13 +50,13 @@ const DEFAULTS = FRONT ? {
   // and size of the upper row, then the hinge and how far it turns
   open: 100, maxAngle: 12,
   x: 0, y: 452.3, z: 112.5, pitch: 27.8, yaw: 0, roll: 0, size: 92, width: 108.5, depth: 115,
-  lowX: 0, lowY: 2.8, lowZ: -2.4,
+  lowX: 0, lowY: 2.8, lowZ: -2.4, lowTilt: 0,
   hingeX: 62, hingeY: 479.8, hingeZ: -0.5,
 } : {
   // as set by hand in this playground and saved (models/teeth-setup.json)
   open: 100, maxAngle: 12.6,
   x: 0, y: 454.3, z: 112.5, pitch: 27.8, yaw: 0, roll: 0, size: 92.5, width: 108.5, depth: 115,
-  lowX: 0, lowY: 2.8, lowZ: -2.4,
+  lowX: 0, lowY: 2.8, lowZ: -2.4, lowTilt: 0,
   hingeX: 62, hingeY: 490, hingeZ: 15.5,
 };
 const CONTROLS = [
@@ -67,6 +67,7 @@ const CONTROLS = [
   ]],
   ['Lower row, mouth shut', [
     ['lowX', 'Left/right', -10, 10, 0.1, 'mm'], ['lowY', 'Height', -15, 15, 0.1, 'mm'], ['lowZ', 'Forward', -15, 15, 0.1, 'mm'],
+    ['lowTilt', 'Tilt', -30, 30, 0.1, '°'],
   ]],
   ['Jaw hinge', [
     ['hingeY', 'Height', 400, 560, 0.5, 'mm'], ['hingeZ', 'Forward', -60, 120, 0.5, 'mm'], ['hingeX', 'Half width', 30, 90, 0.5, 'mm'],
@@ -265,15 +266,19 @@ function dentureMatrix() {
     new THREE.Quaternion().setFromEuler(new THREE.Euler(rad(P.pitch), rad(P.yaw), rad(P.roll), 'YXZ')),
     new THREE.Vector3(s * P.width / 100, s, s * P.depth / 100));
 }
-// The lower row: placed for the shut mouth (the denture plus its own offset),
-// then turned about the hinge by the jaw's angle.
+// The lower row: placed for the shut mouth (the denture plus its own offset,
+// and its own tilt about its front teeth's biting edge, + tips the front
+// teeth forward), then turned about the hinge by the jaw's angle.
 function lowerMatrix(angleDeg) {
-  const h = hinge();
+  const h = hinge(), D = dentureMatrix(), tip = TIP.lower.clone().applyMatrix4(D);
   return new THREE.Matrix4().makeTranslation(h.x, h.y, h.z)
     .multiply(new THREE.Matrix4().makeRotationX(rad(angleDeg)))
     .multiply(new THREE.Matrix4().makeTranslation(-h.x, -h.y, -h.z))
     .multiply(new THREE.Matrix4().makeTranslation(P.lowX / 1000, P.lowY / 1000, P.lowZ / 1000))
-    .multiply(dentureMatrix());
+    .multiply(new THREE.Matrix4().makeTranslation(tip.x, tip.y, tip.z))
+    .multiply(new THREE.Matrix4().makeRotationX(rad(P.lowTilt || 0)))
+    .multiply(new THREE.Matrix4().makeTranslation(-tip.x, -tip.y, -tip.z))
+    .multiply(D);
 }
 const angleNow = () => P.maxAngle * P.open / 100;
 
@@ -373,7 +378,7 @@ function nelderMead(f, x0, step, iters = 400) {
 const few = (pts, k) => pts.filter((_, i) => i % Math.max(1, Math.floor(pts.length / k)) === 0);
 // The searches stay near a real mouth: sizes within 15 %, and the hinge in
 // front of the ear, around where a jaw joint is.
-const FIT_RANGE = { ...RANGE, size: [85, 115], width: [85, 115], depth: [85, 115], hingeY: [465, 515], hingeZ: [-10, 45], pitch: [-45, 45], lowY: [-8, 8], lowZ: [-8, 8] };
+const FIT_RANGE = { ...RANGE, size: [85, 115], width: [85, 115], depth: [85, 115], hingeY: [465, 515], hingeZ: [-10, 45], pitch: [-45, 45], lowY: [-8, 8], lowZ: [-8, 8], lowTilt: [-15, 15] };
 function fitSettings(keys, step, cost) {
   const clampAll = (x) => x.map((v, i) => THREE.MathUtils.clamp(v, ...FIT_RANGE[keys[i]]));
   const f = (x) => { x = clampAll(x); keys.forEach((k, i) => { P[k] = x[i]; }); return cost(); };
