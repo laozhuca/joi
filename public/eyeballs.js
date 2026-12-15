@@ -30,7 +30,8 @@ const CX = FRONT ? 0 : 3;   // mm
 // "Eyeball Right"): centre (mm, head coordinates: x across, y up, z forward),
 // size (the ball's radius, mm), iris (its size, degrees from the front of the
 // ball), yaw and pitch (where it looks at rest, degrees: + outwards / + up).
-// Linked: the right eye is the left one mirrored across her middle.
+// Linked: a change to one eye is made to the other too, mirrored (left/right
+// the other way); the values each eye has are kept.
 const DEFAULTS = FRONT ? {
   // a sphere fitted to the frontal model's painted eyeballs (both sides, mirrored)
   link: true, gazeX: 0, gazeY: 0,
@@ -52,13 +53,6 @@ const EYE_CONTROLS = (s) => [
 const KEYS = ['x', 'y', 'z', 'size', 'iris', 'yaw', 'pitch'];
 let P = { ...DEFAULTS };
 try { P = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE) || '{}').params }; } catch { /* defaults */ }
-// the right eye from the left, mirrored
-function mirror() {
-  if (!P.link) return;
-  P.Rx = Math.round((2 * CX - P.Lx) * 1000) / 1000;
-  for (const k of ['y', 'z', 'size', 'iris', 'yaw', 'pitch']) P['R' + k] = P['L' + k];
-}
-mirror();
 
 // ---- scene -----------------------------------------------------------------
 const canvas = document.getElementById('view');
@@ -239,7 +233,6 @@ for (const s of ['L', 'R']) {
 }
 
 function update() {
-  mirror();
   for (const s of ['L', 'R']) {
     const { mesh } = eyes[s];
     const key = `${P[s + 'iris']}/${P.edgePink}/${P.edgeLight}/${P.pinkFrom}/${P.pinkTo}`;
@@ -250,7 +243,6 @@ function update() {
     mesh.rotation.set(-rad(P[s + 'pitch'] + P.gazeY), rad(out * P[s + 'yaw'] + P.gazeX), 0);
   }
   cutPlane.constant = -P.Lx / 1000;
-  for (const s of ['R']) for (const k of KEYS) { const el = inputs[s + k]; if (el) el.disable(P.link); }
   scheduleFit();
 }
 
@@ -313,6 +305,7 @@ function fitPainted() {
     void half;
     P.Lx = r1(mid - ((f.R.c[0] - mid) + (mid - f.L.c[0])) / 2);
     P.Ly = r1((f.L.c[1] + f.R.c[1]) / 2); P.Lz = r1((f.L.c[2] + f.R.c[2]) / 2); P.Lsize = r1((f.L.r + f.R.r) / 2);
+    P.Rx = Math.round((2 * CX - P.Lx) * 1000) / 1000; P.Ry = P.Ly; P.Rz = P.Lz; P.Rsize = P.Lsize;
   } else for (const s of ['L', 'R']) { P[s + 'x'] = r1(f[s].c[0]); P[s + 'y'] = r1(f[s].c[1]); P[s + 'z'] = r1(f[s].c[2]); P[s + 'size'] = r1(f[s].r); }
 }
 
@@ -325,8 +318,13 @@ function slider(k, label, lo, hi, step, unit, parent) {
   const [range, num] = el.querySelectorAll('input');
   const set = (v, from) => {
     v = Number(v); if (!Number.isFinite(v)) return;
+    const d = v - P[k], key = k.slice(1), other = { L: 'R', R: 'L' }[k[0]];
     P[k] = v; if (from !== range) range.value = v; if (from !== num) num.value = +v.toFixed(3);
-    update(); if (P.link && k[0] === 'L') for (const kk of KEYS) inputs['R' + kk]?.(P['R' + kk]);
+    // linked: the same change on the other eye (left/right mirrored), keeping its own value
+    if (P.link && other && KEYS.includes(key)) {
+      const o = other + key; P[o] = Math.round((P[o] + (key === 'x' ? -d : d)) * 1000) / 1000; inputs[o]?.(P[o]);
+    }
+    update();
   };
   range.addEventListener('input', () => set(range.value, range));
   num.addEventListener('input', () => set(num.value, num));
@@ -344,7 +342,7 @@ play.innerHTML = '<button id="ahead">Look ahead</button><button id="animate">Loo
 gazeRow.appendChild(play);
 const box = document.getElementById('controls');
 const linkRow = document.createElement('label');
-linkRow.innerHTML = '<input type="checkbox" id="link"> Link both eyes (the right is the left mirrored)';
+linkRow.innerHTML = '<input type="checkbox" id="link"> Link both eyes (a change to one is made to the other, mirrored)';
 box.appendChild(linkRow);
 const linkBox = linkRow.querySelector('input');
 {
