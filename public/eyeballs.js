@@ -35,13 +35,13 @@ const CX = FRONT ? 0 : 3;   // mm
 const DEFAULTS = FRONT ? {
   // a sphere fitted to the frontal model's painted eyeballs (both sides, mirrored)
   link: true, gazeX: 0, gazeY: 0,
-  edgePink: 90, edgeLight: 85, pinkFrom: 30, pinkTo: 58,
+  edgePink: 90, edgeLight: 85, pinkFrom: 30, pinkTo: 58, irisLight: 170, irisSat: 100, irisHue: 0,
   Lx: -52.8, Ly: 546.6, Lz: 108.7, Lsize: 28.4, Liris: 16, Lyaw: 0, Lpitch: 0,
   Rx: 52.8, Ry: 546.6, Rz: 108.7, Rsize: 28.4, Riris: 16, Ryaw: 0, Rpitch: 0,
 } : {
   // a sphere fitted to each of her head's painted eyeballs (she is not quite
   // symmetrical, so the two are not linked)
-  link: false, gazeX: 0, gazeY: 0, edgePink: 90, edgeLight: 85, pinkFrom: 30, pinkTo: 58,
+  link: false, gazeX: 0, gazeY: 0, edgePink: 90, edgeLight: 85, pinkFrom: 30, pinkTo: 58, irisLight: 170, irisSat: 100, irisHue: 0,
   Lx: -52.7, Ly: 547.8, Lz: 108.8, Lsize: 28.7, Liris: 16.3, Lyaw: 0, Lpitch: 0,
   Rx: 54.3, Ry: 548.6, Rz: 99.7, Rsize: 29.5, Riris: 16.2, Ryaw: 0, Rpitch: 0,
 };
@@ -217,7 +217,45 @@ function eyeballGeometry(irisDeg) {
   return g;
 }
 const eyeMat = eyeSrc.material.clone();
-if (irisTex) eyeMat.map = irisTex;
+// The iris colour: the model's texture redrawn with its blue pixels (by hue
+// and saturation, so the pupil, the whites and the dark ring stay) made lighter
+// (irisLight, %), more or less saturated (irisSat, %) and turned (irisHue, °).
+const IRIS = (() => {
+  const img = irisTex?.image; if (!img) return null;
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(img, 0, 0);
+  const orig = ctx.getImageData(0, 0, c.width, c.height), out = ctx.createImageData(c.width, c.height);
+  const tex = new THREE.CanvasTexture(c); tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = irisTex.wrapS; tex.wrapT = irisTex.wrapT; tex.anisotropy = 4;
+  let key = '';
+  const hsl2 = (h, sa, l) => { const k = (n) => (n + h / 30) % 12, a = sa * Math.min(l, 1 - l); return [0, 8, 4].map((n) => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))); };
+  return {
+    tex,
+    apply() {
+      const k2 = `${P.irisLight}/${P.irisSat}/${P.irisHue}`; if (k2 === key) return; key = k2;
+      const kl = Math.max(0.05, (P.irisLight ?? 100) / 100), ks = (P.irisSat ?? 100) / 100, dh = P.irisHue ?? 0;
+      const d = orig.data, o = out.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, ch = mx - mn;
+        let w = 0, h = 0, sa = 0;
+        if (ch > 0.02) {
+          sa = ch / (1 - Math.abs(2 * l - 1) || 1);
+          h = mx === r ? 60 * (((g - b) / ch) % 6) : mx === g ? 60 * ((b - r) / ch + 2) : 60 * ((r - g) / ch + 4); if (h < 0) h += 360;
+          // blue-ish (about 170 to 270 degrees) and coloured enough
+          w = smooth(0.08, 0.25, sa) * smooth(150, 185, h) * (1 - smooth(255, 290, h));
+        }
+        if (w === 0) { o[i] = d[i]; o[i + 1] = d[i + 1]; o[i + 2] = d[i + 2]; o[i + 3] = 255; continue; }
+        const l2 = 1 - (1 - l) ** kl, s2 = Math.min(1, sa * ks), [r2, g2, b2] = hsl2((h + dh + 360) % 360, s2, l2);
+        o[i] = 255 * (r + (r2 - r) * w); o[i + 1] = 255 * (g + (g2 - g) * w); o[i + 2] = 255 * (b + (b2 - b) * w); o[i + 3] = 255;
+      }
+      ctx.putImageData(out, 0, 0); tex.needsUpdate = true;
+    },
+  };
+})();
+if (IRIS) { IRIS.apply(); eyeMat.map = IRIS.tex; } else if (irisTex) eyeMat.map = irisTex;
+let irisTimer = 0;
+const recolourIris = () => { clearTimeout(irisTimer); irisTimer = setTimeout(() => IRIS?.apply(), 60); };
 eyeMat.vertexColors = true; eyeMat.needsUpdate = true;
 const tintMat = new THREE.MeshStandardMaterial({ color: '#4aa8ff', roughness: 0.4 });
 const eyes = {};
@@ -233,6 +271,7 @@ for (const s of ['L', 'R']) {
 }
 
 function update() {
+  recolourIris();
   for (const s of ['L', 'R']) {
     const { mesh } = eyes[s];
     const key = `${P[s + 'iris']}/${P.edgePink}/${P.edgeLight}/${P.pinkFrom}/${P.pinkTo}`;
@@ -357,6 +396,16 @@ const linkBox = linkRow.querySelector('input');
   const note = document.createElement('div'); note.className = 'hint';
   note.innerHTML = WHITE ? `The head's painted white <span style="display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;background:${hex(WHITE.head)}"></span>, the model's <span style="display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;background:${hex(WHITE.model)}"></span>.` : 'Could not read the textures to compare the whites.';
   box.appendChild(note);
+}
+{
+  const h = document.createElement('h2');
+  h.innerHTML = '<span>Iris colour (both eyes)</span><button>Reset</button>';
+  box.appendChild(h);
+  h.querySelector('button').onclick = () => { remember(); for (const n of ['irisLight', 'irisSat', 'irisHue']) P[n] = DEFAULTS[n]; commit(); refresh(); };
+  slider('irisLight', 'Lightness', 50, 300, 1, '%', box);
+  slider('irisSat', 'Saturation', 0, 200, 1, '%', box);
+  slider('irisHue', 'Hue (− greener, + more violet)', -60, 60, 1, '°', box);
+  if (!IRIS) { const n2 = document.createElement('div'); n2.className = 'hint'; n2.textContent = 'Could not read the iris texture to recolour it.'; box.appendChild(n2); }
 }
 linkBox.checked = !!P.link;
 linkBox.onchange = () => { remember(); P.link = linkBox.checked; update(); refresh(); commit(); };
