@@ -15,7 +15,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const MODEL_STORE = 'joi-playground-model';
 let MODEL = 'open';
-try { const m = localStorage.getItem(MODEL_STORE); if (m === 'closed' || m === 'shut' || m === 'front2') MODEL = m;
+try { const m = localStorage.getItem(MODEL_STORE); if (['closed', 'shut', 'front2', 'front2closed'].includes(m)) MODEL = m;
 // the first frontal model (front) was replaced by front2 (its lower teeth were doubled)
 try { if (localStorage.getItem(MODEL_STORE) === 'front') MODEL = 'front2'; } catch { /* fine */ } } catch { /* fine */ }
 const CLOSED = MODEL !== 'open';
@@ -70,7 +70,8 @@ const [gltf, original, originalParts] = await Promise.all([
   (CLOSED ? URLS.labels : window.JOI_LABELS_B64_URL)
     ? fetch(CLOSED ? URLS.labels : window.JOI_LABELS_B64_URL).then((r) => r.text()).then((t) => Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)))
     : fetch(CLOSED ? `./models/${MODEL}-segments.bin` : './models/segments.bin').then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)),
-  fetch('./models/segments.json').then((r) => r.json()).then((j) => j.segments),
+  // front2closed has its own part list (front2's, without the parts inside the mouth)
+  fetch(URLS.segments ?? (MODEL === 'front2closed' ? './models/front2closed-segments.json' : './models/segments.json')).then((r) => r.json()).then((j) => j.segments),
 ]);
 let head;
 gltf.scene.traverse((o) => { if (o.isMesh && !head) head = o; });

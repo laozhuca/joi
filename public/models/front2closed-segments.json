@@ -1,0 +1,78 @@
+{
+ "about": "The parts of front2closed-head.glb (the closed-mouth frontal model), taken from front2 as painted in the segments playground, without the parts inside the mouth (scripts/rebuild/front2_closed.py).",
+ "segments": [
+  {
+   "color": "#ffd166",
+   "name": "Nose"
+  },
+  {
+   "color": "#00bbf9",
+   "name": "Face"
+  },
+  {
+   "color": "#8ac926",
+   "name": "Chin"
+  },
+  {
+   "color": "#c77dff",
+   "name": "Ears"
+  },
+  {
+   "color": "#8d99ae",
+   "name": "Head"
+  },
+  {
+   "color": "#e9c46a",
+   "name": "Neck"
+  },
+  {
+   "color": "#d8dde6",
+   "name": "Shirt and shoulders"
+  },
+  {
+   "color": "#f72585",
+   "group": "mouth group",
+   "name": "Mouth"
+  },
+  {
+   "color": "#824dff",
+   "group": "mouth group",
+   "name": "Upper lip"
+  },
+  {
+   "color": "#ff9f1c",
+   "group": "mouth group",
+   "name": "Lower lip"
+  },
+  {
+   "color": "#7209b7",
+   "group": "eye group",
+   "name": "Eye Left"
+  },
+  {
+   "color": "#b36bff",
+   "group": "eye group",
+   "name": "Eyelid Left"
+  },
+  {
+   "color": "#e63946",
+   "group": "eye group",
+   "name": "Eyeball Left"
+  },
+  {
+   "color": "#4361ee",
+   "group": "eye group",
+   "name": "Eye Right"
+  },
+  {
+   "color": "#2a9d8f",
+   "group": "eye group",
+   "name": "Eyelid Right"
+  },
+  {
+   "color": "#4aa8ff",
+   "group": "eye group",
+   "name": "Eyeball Right"
+  }
+ ]
+}
