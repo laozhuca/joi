@@ -1,5 +1,5 @@
 {
- "about": "The parts of front2closed-head.glb (the closed-mouth frontal model), taken from front2 as painted in the segments playground, without the parts inside the mouth (scripts/rebuild/front2_closed.py).",
+ "about": "The parts of front2closed-head.glb as painted in the segments playground (segmentation/front2closed), numbered as saved there. Teeth: the shallow pocket behind the lips (no part of the rig).",
  "segments": [
   {
    "color": "#ffd166",
@@ -73,6 +73,10 @@
    "color": "#4aa8ff",
    "group": "eye group",
    "name": "Eyeball Right"
+  },
+  {
+   "color": "#f5f5f5",
+   "name": "Teeth"
   }
  ]
 }

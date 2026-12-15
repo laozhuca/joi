@@ -128,10 +128,11 @@ for rnd in range(4):
 # face round the mouth, the lips, mouth skin and chin land on it by the rules
 # (lips on lips, wet insides on their insides or lips, or nowhere), the skull
 # stays, and the move is one more Gaussian fit on top of the lips' seam.
-# (the frontal model, JOI_HEAD=front2, has none: her head's shut target is a
-# different face, and morphing onto it rolled the upper lip's inside out;
-# its lips just meet on their seam)
-TARGET = os.environ.get('JOI_CLOSED_TARGET', 'none' if FILES['out'] else 'shut')       # targets/<TARGET>-meshy-aligned.npz
+# (the frontal model, JOI_HEAD=front2, has its own: front2closed, Meshy's
+# closed-mouth frontal model, placed by front2_closed.py and painted in the
+# segments playground; her head's shut target is a different face, and
+# morphing onto it rolled the upper lip's inside out)
+TARGET = os.environ.get('JOI_CLOSED_TARGET', 'front2closed' if FILES['out'] == '-front2' else 'none' if FILES['out'] else 'shut')       # targets/<TARGET>-meshy-aligned.npz
 tgt = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'targets', TARGET + FILES['out'] + '-meshy-aligned.npz')
 if os.path.exists(tgt):
   from scipy.spatial import cKDTree
@@ -154,6 +155,12 @@ if os.path.exists(tgt):
   # model), else guessed from the nearest head triangles
   tlab = os.path.join(MODELS, TARGET + '-segments.bin')
   labels = np.fromfile(tlab, np.uint8) if os.path.exists(tlab) else R.label_target(TV, TF, SV)
+  # numbered by its own part list (<TARGET>-segments.json) if it has one:
+  # renumbered by name to ours (a part we do not have, or Teeth, aims nothing)
+  tjs = os.path.join(MODELS, TARGET + '-segments.json')
+  if os.path.exists(tlab) and os.path.exists(tjs):
+    tn = [s_['name'] for s_ in json.load(open(tjs))['segments']]
+    labels = np.array([nm.index(x) if x in nm else nm.index('Teeth') for x in tn], np.uint8)[labels]
   assert len(labels) == len(TF)
   aim = part('Upper lip', 'Lower lip', 'Mouth', 'Chin')
   # only the inside of the mouth is tucked: pulling the lips' wet insides back
