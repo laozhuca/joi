@@ -2,7 +2,8 @@
 // Meshy model with an upper and a lower row) fitted into the open-mouthed head
 // (models/joi-head.glb). A second head can be chosen: the frontal,
 // symmetrical Meshy model (models/front2-head.glb, parts in
-// models/front2-teeth-segments.*), which has no closing shape yet. The upper row is fixed to the head; the lower row
+// models/front2-teeth-segments.*), which closes with its talking rig
+// (models/talk-front2.bin). The upper row is fixed to the head; the lower row
 // turns about the jaw hinge, an axis across the head through two points just
 // in front of the ears. The mouth slider also closes the head's mouth with the
 // closing shape (models/mouth.bin). The fit is measured against the head's own
@@ -129,8 +130,11 @@ const bytes = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(`${ur
 const [headSrc, teethSrc, mouthBuf, labels, segInfo] = await Promise.all([
   loader.loadAsync(FRONT ? (URLS.head ?? './models/front2-head.glb') : (window.JOI_HEAD_URL ?? './models/joi-head.glb')).then(firstMesh),
   loader.loadAsync(window.JOI_TEETH_URL ?? './models/parts/teeth.glb').then(firstMesh),
-  // the frontal model has no closing shape yet: its skin stays open
-  FRONT ? null : window.JOI_MOUTH_B64_URL
+  // the frontal model closes with its talking rig instead (models/talk-front2.bin)
+  FRONT ? (URLS.talk
+    ? fetch(URLS.talk).then((r) => r.text()).then((t) => Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)).buffer)
+    : bytes('./models/talk-front2.bin'))
+    : window.JOI_MOUTH_B64_URL
     ? fetch(window.JOI_MOUTH_B64_URL).then((r) => r.text()).then((t) => Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)).buffer)
     : bytes('./models/mouth.bin'),
   (FRONT ? URLS.labels : window.JOI_LABELS_B64_URL)
@@ -164,7 +168,7 @@ const baseN = Float32Array.from(geo.attributes.normal.array);
 // The closing shape: (dx, dy, dz) for the vertices it moves, and their normals
 // once closed (see scripts/rebuild/mouth/pack_mouth.py).
 const close = new Float32Array(n * 3), closeN = Float32Array.from(baseN);
-if (mouthBuf) {
+if (mouthBuf && !FRONT) {
   const len = new DataView(mouthBuf).getUint32(0, true);
   const h = JSON.parse(new TextDecoder().decode(new Uint8Array(mouthBuf, 4, len)));
   if (h.vertices !== n) throw new Error('mouth.bin does not match the head');
@@ -177,8 +181,41 @@ if (mouthBuf) {
     closeN[3 * idx[j] + k] = nq[3 * j + k] / 127;
   }
 }
+// The frontal model: its talking rig (see scripts/rebuild/talk_shapes.py), the
+// jaw weights of the moving vertices and the lips-together shape. Its skin
+// turns about this page's hinge by weight times (angle - fully open), and the
+// lips close as the mouth shuts.
+const RIG = {};
+if (FRONT) {
+  const len = new DataView(mouthBuf).getUint32(0, true);
+  const h = JSON.parse(new TextDecoder().decode(new Uint8Array(mouthBuf, 4, len)));
+  if (h.vertices !== n) throw new Error('talk-front2.bin does not match the head');
+  const c = h.count; let o = 4 + len;
+  RIG.idx = new Uint32Array(mouthBuf.slice(o, o + 4 * c)); o += 4 * c;
+  RIG.w = Float32Array.from(new Uint16Array(mouthBuf.slice(o, o + 2 * c)), (x) => x / 65535); o += 2 * c;
+  const k = h.shapes.indexOf('lipsMeet');
+  RIG.d = Float32Array.from(new Int16Array(mouthBuf.slice(o + 6 * c * k, o + 6 * c * (k + 1))), (x) => x * h.unit);
+  o += 6 * c * h.shapes.length;
+  RIG.dn = Float32Array.from(new Int8Array(mouthBuf.slice(o + 3 * c * k, o + 3 * c * (k + 1))), (x) => x / 127);
+}
+function shapeFront(s) {
+  const p = geo.attributes.position.array, nr = geo.attributes.normal.array, a = 1 - s;
+  const h = hinge(), turn = rad(P.maxAngle * (s - 1));
+  for (let j = 0; j < RIG.idx.length; j++) {
+    const v = RIG.idx[j];
+    const x = base[3 * v] + a * RIG.d[3 * j], y = base[3 * v + 1] + a * RIG.d[3 * j + 1], z = base[3 * v + 2] + a * RIG.d[3 * j + 2];
+    const nx = baseN[3 * v] + a * RIG.dn[3 * j], ny = baseN[3 * v + 1] + a * RIG.dn[3 * j + 1], nz = baseN[3 * v + 2] + a * RIG.dn[3 * j + 2];
+    const t = RIG.w[j] * turn, c = Math.cos(t), si = Math.sin(t), ry = y - h.y, rz = z - h.z;
+    p[3 * v] = x; p[3 * v + 1] = h.y + c * ry - si * rz; p[3 * v + 2] = h.z + si * ry + c * rz;
+    const l = Math.hypot(nx, ny, nz) || 1;
+    nr[3 * v] = nx / l; nr[3 * v + 1] = (c * ny - si * nz) / l; nr[3 * v + 2] = (si * ny + c * nz) / l;
+  }
+  geo.attributes.position.needsUpdate = true;
+  geo.attributes.normal.needsUpdate = true;
+}
 let shownOpen = -1;
 function shapeHead(s) {
+  if (FRONT) { shapeFront(s); return; }
   if (s === shownOpen) return;
   shownOpen = s;
   const p = geo.attributes.position.array, nr = geo.attributes.normal.array, t = 1 - s;
