@@ -302,6 +302,21 @@ for (const [v, label] of Object.entries(VISEME_NAMES)) {
 const speed = document.getElementById('speed');
 speed.oninput = () => { document.getElementById('speed-v').textContent = (+speed.value).toFixed(2); };
 
+// A girl's voice: the first English voice whose name says it is female (the
+// usual ones on Mac, Windows, Chrome and Android), else any English voice
+// that is not a known male one; the pitch is raised a little, more if no
+// female voice was found.
+const FEMALE = /female|woman|girl|samantha|victoria|karen|moira|tessa|fiona|veena|zira|aria|jenny|michelle|ava|allison|susan|serena|kate|catherine|nicky|joanna|salli|kimberly|ivy|emma|amy|libby|sonia|natasha|clara|google us english|google uk english female/i;
+const MALE = /\bmale\b|\bman\b|alex|daniel|fred|david|mark|guy|ryan|thomas|oliver|george|arthur|rishi|aaron|tom|james|christopher|eric|roger|bruce|ralph|albert|junior|reed|rocko|grandpa/i;
+function girlVoice() {
+  const all = window.speechSynthesis?.getVoices() ?? [];
+  const en = all.filter((v) => /^en/i.test(v.lang));
+  return en.find((v) => FEMALE.test(v.name) && !/\bmale\b/i.test(v.name.replace(/female/i, '')))
+    ?? en.find((v) => !MALE.test(v.name)) ?? null;
+}
+window.speechSynthesis?.getVoices();
+if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => {};
+
 let playing = null;
 function stop() {
   if (!playing) return;
@@ -319,6 +334,9 @@ function play() {
   if (document.getElementById('voice').checked && window.speechSynthesis && slow === 1) {
     const u = new SpeechSynthesisUtterance(text);
     u.rate = +speed.value;
+    const girl = girlVoice();
+    if (girl) { u.voice = girl; u.lang = girl.lang; }
+    u.pitch = girl && FEMALE.test(girl.name) ? 1.15 : 1.4;
     const me = playing;
     playing.start = Infinity;     // wait for the voice to start
     u.onstart = () => { me.start = performance.now() / 1000; };
