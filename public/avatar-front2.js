@@ -21,7 +21,7 @@ const LOWER = bits('//////4IwMD/a/yPAQD//////2EAAABAAAD+/////////////wdgALz+ACAA
 const TIP_LOWER = new THREE.Vector3(0, -0.112, 0.694);   // the lower front teeth's biting edge, in denture units
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const MODEL_IRIS = 27;        // the eyeball model's own iris, degrees from its front
-const NECK = 0.27;            // the neck bends from here up to 8 cm higher (under her chin); below, the shoulders stay (m)
+const NECK = 0.27;            // about where her neck starts (m); the head turns about 6 cm above
 
 export class Avatar {
   constructor(canvas) {
@@ -81,6 +81,27 @@ export class Avatar {
     this.scene.add(this.model);
     // the head, without its own teeth and painted eyeballs (replaced)
     const geo = head.geometry, n = geo.attributes.position.count;
+    // How much each vertex turns with the head, by its part: the shirt and
+    // shoulders 0, the neck from 0 where it meets the shirt to 1 where it meets
+    // the head (by its distances to the two), everything else 1.
+    {
+      const P = geo.attributes.position.array, idx = geo.index.array;
+      const shirt = names.indexOf('Shirt and shoulders'), neck = names.indexOf('Neck');
+      const inS = new Uint8Array(n), inN = new Uint8Array(n), inH = new Uint8Array(n);
+      for (let f = 0; f < labels.length; f++) for (let k = 0; k < 3; k++) {
+        const v = idx[3 * f + k]; (labels[f] === shirt ? inS : labels[f] === neck ? inN : inH)[v] = 1;
+      }
+      const edge = (A) => { const out = []; for (let v = 0; v < n; v++) if (inN[v] && A[v]) out.push(v); return out; };
+      const toS = edge(inS), toH = edge(inH);
+      const near = (v, list) => { let b = Infinity; for (const u of list) { const d = (P[3 * u] - P[3 * v]) ** 2 + (P[3 * u + 1] - P[3 * v + 1]) ** 2 + (P[3 * u + 2] - P[3 * v + 2]) ** 2; if (d < b) b = d; } return Math.sqrt(b); };
+      const w = new Float32Array(n);
+      for (let v = 0; v < n; v++) {
+        if (inN[v] && !inH[v] && !inS[v]) { const a = near(v, toS), b = near(v, toH), x = a / (a + b || 1); w[v] = x * x * (3 - 2 * x); }
+        else w[v] = inH[v] ? 1 : 0;
+      }
+      geo.setAttribute('aBend', new THREE.BufferAttribute(w, 1));
+    }
+    hair.geometry.setAttribute('aBend', new THREE.BufferAttribute(new Float32Array(hair.geometry.attributes.position.count).fill(1), 1));
     {
       const drop = new Set(['Teeth', 'Eyeball Left', 'Eyeball Right'].map((p) => names.indexOf(p)));
       const idx = geo.index.array, keep = [], eyeVerts = [];
@@ -130,12 +151,11 @@ export class Avatar {
   neckBend(material) {
     material.onBeforeCompile = (sh) => {
       sh.uniforms.uHead = this.uHead;
-      sh.vertexShader = 'uniform mat4 uHead;\n' + sh.vertexShader
+      sh.vertexShader = 'uniform mat4 uHead;\nattribute float aBend;\n' + sh.vertexShader
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-  float bendK = smoothstep(${NECK.toFixed(3)}, ${(NECK + 0.08).toFixed(3)}, transformed.y);
-  transformed = mix(transformed, (uHead * vec4(transformed, 1.0)).xyz, bendK);`)
+  transformed = mix(transformed, (uHead * vec4(transformed, 1.0)).xyz, aBend);`)
         .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
-  objectNormal = normalize(mix(objectNormal, mat3(uHead) * objectNormal, smoothstep(${NECK.toFixed(3)}, ${(NECK + 0.08).toFixed(3)}, position.y)));`);
+  objectNormal = normalize(mix(objectNormal, mat3(uHead) * objectNormal, aBend));`);
     };
     material.customProgramCacheKey = () => 'joi-neck';
   }
