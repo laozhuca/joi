@@ -90,7 +90,7 @@ export class Avatar {
     const rest = Promise.all([
       glb(`${dir}front2-hair.glb?v=1`), glb(`${dir}parts/teeth.glb?v=1`), glb(`${dir}parts/eyeball.glb?v=1`), tex(`${dir}parts/eyeball-color.jpg?v=1`),
       bytes(`${dir}talk-front2.bin?v=2`), bytes(`${dir}front2-teeth-segments.bin?v=18`), json(`${dir}front2-teeth-segments.json?v=18`),
-      json(`${dir}teeth-setup-front2.json?v=2`), json(`${dir}eyes-setup-front2.json?v=1`),
+      json(`${dir}teeth-setup-front2.json?v=2`), json(`${dir}eyes-setup-front2.json?v=2`),
     ]);
     const head = await loader.loadAsync(url, (e) => e.total && onProgress(e.loaded / e.total)).then(first);
     const [hair, teeth, eyeball, irisTex, talkBuf, labelsBuf, segInfo, teethSet, eyesSet] = await rest;
