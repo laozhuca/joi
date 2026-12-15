@@ -15,7 +15,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const MODEL_STORE = 'joi-playground-model';
 let MODEL = 'open';
-try { const m = localStorage.getItem(MODEL_STORE); if (m === 'closed' || m === 'shut' || m === 'front') MODEL = m; } catch { /* fine */ }
+try { const m = localStorage.getItem(MODEL_STORE); if (m === 'closed' || m === 'shut' || m === 'front2') MODEL = m;
+// the first frontal model (front) was replaced by front2 (its lower teeth were doubled)
+try { if (localStorage.getItem(MODEL_STORE) === 'front') MODEL = 'front2'; } catch { /* fine */ } } catch { /* fine */ }
 const CLOSED = MODEL !== 'open';
 // the closed models' files and stores are named after them (closed, shut)
 const STORE = CLOSED ? `joi-playground-segments-${MODEL}` : 'joi-playground-segments';

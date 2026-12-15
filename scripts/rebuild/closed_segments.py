@@ -38,7 +38,7 @@ S = Rules.turn(V + D, np.array(H['hinge']), w, -H['openDeg'])
 NAME = sys.argv[1] if len(sys.argv) > 1 else 'closed'      # targets/<NAME>-meshy.glb
 # an open-mouth model (sym: the frontal, symmetrical one)
 # takes its parts from the open head itself
-OPEN = NAME in ('sym', 'front')
+OPEN = NAME in ('sym', 'front') or NAME.startswith('front')
 if OPEN: S = V
 g = list(trimesh.load(os.path.join(TG, NAME + '-meshy.glb')).geometry.values())[0]
 z = np.load(os.path.join(TG, NAME + '-meshy-aligned.npz')); TV, TF = z['V'].astype(float), z['F']
@@ -84,7 +84,7 @@ print('closed model: %d triangles; %s' % (len(lab), ', '.join('%s %d' % kv for k
 
 # the placed model, with its texture; front (made symmetrical) is turned so
 # its own mirror plane is the plane x = 0 through her head, facing straight on
-if NAME == 'front':
+if NAME.startswith('front'):
   def rig(A, B):
     ma, mb = A.mean(0), B.mean(0); U, S_, Wt = np.linalg.svd((B - mb).T @ (A - ma))
     Dm = np.eye(3); Dm[2, 2] = np.sign(np.linalg.det(U @ Wt)); Rm = U @ Dm @ Wt; return Rm, mb - ma @ Rm.T
