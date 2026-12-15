@@ -66,7 +66,7 @@ const hair = new THREE.Mesh(hairGeo, hairMat);
 hair.frustumCulled = false;
 scene.add(hair);
 const base = Float32Array.from(hairGeo.attributes.position.array);
-hairGeo.computeVertexNormals();
+const ownN = Float32Array.from(hairGeo.attributes.normal.array);   // the model's own smooth normals
 // puff direction: the normal averaged over every vertex at the same place (the
 // model splits its vertices at texture seams; they must move together)
 const baseN = Float32Array.from(hairGeo.attributes.normal.array);
@@ -100,8 +100,14 @@ function update() {
     pos[i + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
     pos[i + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
   }
-  hairGeo.attributes.position.needsUpdate = true;
-  hairGeo.computeVertexNormals();
+  // the model's own smooth normals, turned with it
+  const nm = new THREE.Matrix3().getNormalMatrix(matrix()).elements, on = hairGeo.attributes.normal.array;
+  for (let i = 0; i < on.length; i += 3) {
+    const x = ownN[i], y = ownN[i + 1], z = ownN[i + 2];
+    const a = nm[0] * x + nm[3] * y + nm[6] * z, b = nm[1] * x + nm[4] * y + nm[7] * z, c = nm[2] * x + nm[5] * y + nm[8] * z, l = Math.hypot(a, b, c) || 1;
+    on[i] = a / l; on[i + 1] = b / l; on[i + 2] = c / l;
+  }
+  hairGeo.attributes.position.needsUpdate = true; hairGeo.attributes.normal.needsUpdate = true;
   hairGeo.computeBoundingSphere();
 }
 

@@ -44,6 +44,42 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 const MODEL_IRIS = 27;        // the eyeball model's own iris, degrees from its front
 const NECK = 0.27;            // about where her neck starts (m); the head turns about 6 cm above
 
+// The hair as placed in the hair playground (models/hair-setup-front2.json):
+// puff along the surface (normals averaged where the model splits vertices),
+// then about the middle of the hair stretch, scale, turn, move.
+function placeHair(g, P) {
+  const pos = g.attributes.position.array, base = Float32Array.from(pos);
+  const n0 = Float32Array.from(g.attributes.normal.array), nr = Float32Array.from(n0);
+  if (P.puff) {
+    const groups = new Map(), kq = (i) => `${Math.round(base[i] * 1e5)},${Math.round(base[i + 1] * 1e5)},${Math.round(base[i + 2] * 1e5)}`;
+    for (let i = 0; i < base.length; i += 3) { const k = kq(i); let gr = groups.get(k); if (!gr) groups.set(k, gr = []); gr.push(i); }
+    for (const gr of groups.values()) {
+      if (gr.length < 2) continue;
+      let x = 0, y = 0, z = 0; for (const i of gr) { x += nr[i]; y += nr[i + 1]; z += nr[i + 2]; }
+      const l = Math.hypot(x, y, z) || 1; for (const i of gr) { nr[i] = x / l; nr[i + 1] = y / l; nr[i + 2] = z / l; }
+    }
+  }
+  g.computeBoundingBox();
+  const mid = g.boundingBox.getCenter(new THREE.Vector3()), s = P.size / 100;
+  const m = new THREE.Matrix4().makeTranslation(mid.x + P.x / 1000, mid.y + P.y / 1000, mid.z + P.z / 1000)
+    .multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rad(P.pitch), rad(P.yaw), rad(P.roll), 'YXZ')))
+    .multiply(new THREE.Matrix4().makeScale(s * P.width / 100, s * P.height / 100, s * P.depth / 100))
+    .multiply(new THREE.Matrix4().makeTranslation(-mid.x, -mid.y, -mid.z)).elements;
+  const pf = (P.puff || 0) / 1000;
+  for (let i = 0; i < pos.length; i += 3) {
+    const x = base[i] + pf * nr[i], y = base[i + 1] + pf * nr[i + 1], z = base[i + 2] + pf * nr[i + 2];
+    pos[i] = m[0] * x + m[4] * y + m[8] * z + m[12]; pos[i + 1] = m[1] * x + m[5] * y + m[9] * z + m[13]; pos[i + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+  }
+  // the model's own smooth normals, turned with it
+  const nm = new THREE.Matrix3().getNormalMatrix(new THREE.Matrix4().fromArray(m)).elements, on = g.attributes.normal.array;
+  for (let i = 0; i < on.length; i += 3) {
+    const x = n0[i], y = n0[i + 1], z = n0[i + 2];
+    const a = nm[0] * x + nm[3] * y + nm[6] * z, b = nm[1] * x + nm[4] * y + nm[7] * z, c = nm[2] * x + nm[5] * y + nm[8] * z, l = Math.hypot(a, b, c) || 1;
+    on[i] = a / l; on[i + 1] = b / l; on[i + 2] = c / l;
+  }
+  g.attributes.position.needsUpdate = true; g.attributes.normal.needsUpdate = true;
+}
+
 export class Avatar {
   constructor(canvas) {
     this.level = 0; this.target = 0; this.mood = 'idle';
@@ -88,12 +124,13 @@ export class Avatar {
     const json = (u) => fetch(u).then((r) => r.json());
     const tex = (u) => new THREE.TextureLoader().loadAsync(u).then((t) => { t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return t; }).catch(() => null);
     const rest = Promise.all([
-      glb(`${dir}front2-hair.glb?v=1`), glb(`${dir}parts/teeth.glb?v=1`), glb(`${dir}parts/eyeball.glb?v=1`), tex(`${dir}parts/eyeball-color.jpg?v=1`),
+      glb(`${dir}front2-hair.glb?v=2`), glb(`${dir}parts/teeth.glb?v=1`), glb(`${dir}parts/eyeball.glb?v=1`), tex(`${dir}parts/eyeball-color.jpg?v=1`),
       bytes(`${dir}talk-front2.bin?v=2`), bytes(`${dir}front2-teeth-segments.bin?v=18`), json(`${dir}front2-teeth-segments.json?v=18`),
-      json(`${dir}teeth-setup-front2.json?v=2`), json(`${dir}eyes-setup-front2.json?v=2`),
+      json(`${dir}teeth-setup-front2.json?v=2`), json(`${dir}eyes-setup-front2.json?v=2`), json(`${dir}hair-setup-front2.json?v=1`).catch(() => null),
     ]);
     const head = await loader.loadAsync(url, (e) => e.total && onProgress(e.loaded / e.total)).then(first);
-    const [hair, teeth, eyeball, irisTex, talkBuf, labelsBuf, segInfo, teethSet, eyesSet] = await rest;
+    const [hair, teeth, eyeball, irisTex, talkBuf, labelsBuf, segInfo, teethSet, eyesSet, hairSet] = await rest;
+    if (hairSet) placeHair(hair.geometry, hairSet.params);
     const labels = new Uint8Array(labelsBuf), names = segInfo.segments.map((s) => s.name);
     this.S = teethSet; this.E = eyesSet.params;
 
