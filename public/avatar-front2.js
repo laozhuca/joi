@@ -5,20 +5,41 @@
 // setCover, gesture), but she does not blink or make faces: this head has no
 // eyelid or expression shapes yet. Her mouth moves by the talking rig
 // (models/talk-front2.bin: the jaw's weights and the lip shapes), as on the
-// talking test page; the teeth and hinge as tuned on the teeth page
-// (models/teeth-page-front2.json), the eyeballs as on the eyeballs page
+// talking test page, with its teeth setup (models/teeth-setup-front2.json),
+// mouth shapes and lights; the eyeballs as on the eyeballs page
 // (models/eyes-setup-front2.json).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { shapeAt, emptyShape } from './lipsync.js';
+// The mouth shapes of the talking test (jaw in degrees, the others 0 to 1),
+// and which of them each of lipsync.js's sounds is.
+const V = (jaw, lipsMeet = 0, round = 0, wide = 0) => ({ jaw, lipsMeet, round, wide });
+const VISEMES = {
+  rest: V(0, 1), MBP: V(0, 1), AA: V(11, 0, 0, 0.2), E: V(7, 0, 0, 0.6), I: V(4, 0, 0, 1), O: V(8, 0, 0.8), U: V(3, 0, 1),
+  FV: V(2.5, 0.35, 0, 0.2), TH: V(4, 0, 0, 0.3), CH: V(3, 0, 0.6), S: V(1.5, 0, 0, 0.6), T: V(3.5, 0, 0, 0.3),
+  K: V(5, 0, 0, 0.2), R: V(3.5, 0, 0.5), H: V(6, 0, 0, 0.2),
+};
+const SOUND = { rest: 'rest', aa: 'AA', e: 'E', i: 'I', o: 'O', u: 'U', er: 'R', schwa: 'H', mbp: 'MBP', fv: 'FV', th: 'TH', tdn: 'T', s: 'S', sh: 'CH', k: 'K' };
+const ease = (x) => x * x * (3 - 2 * x);
+// keys from lipsync.keyframes: [{t, shape, w}]; w < 1 is a lighter sound (towards rest)
+function visemeAt(keys, t, out) {
+  let i = 0;
+  while (i < keys.length - 1 && keys[i + 1].t <= t) i++;
+  const a = keys[i], b = keys[Math.min(i + 1, keys.length - 1)];
+  const f = b.t > a.t ? ease(Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t)))) : 0;
+  const A = VISEMES[SOUND[a.shape] ?? 'rest'], B = VISEMES[SOUND[b.shape] ?? 'rest'], R = VISEMES.rest;
+  for (const p in out) {
+    const va = R[p] + (A[p] - R[p]) * a.w, vb = R[p] + (B[p] - R[p]) * b.w;
+    out[p] = va * (1 - f) + vb * f;
+  }
+  return out;
+}
 
 const rad = THREE.MathUtils.degToRad;
 const UNIT = 0.04;            // metres per denture model unit at size 100 %
 const bits = (b64) => { const b = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)); return (i) => (b[i >> 3] >> (i & 7)) & 1; };
 // Which of the denture's triangles are the lower row (see teeth.js).
 const LOWER = bits('//////4IwMD/a/yPAQD//////2EAAABAAAD+/////////////wdgALz+ACAAAAAA8B8g+AE8AAAA/P9HAfz/59//AwDg0///RQYHAP7//38AAPw4//+9A8D///f7AyCwyf/Efv+vAPj//w8AAPz/////AQAASAAAAPr///////////8P4P9L/////z8AAABAgvUPAAAAAAAA8P8BwD9sAAAAAAAAAAAAAAAAAAAAAAD+////////////////cXwAANz//////////w8AAAAAAPz///////////8HAAAAAP//////////////////////////AAAAgP///4D///////////////////////8/4P/////////////////////////////////////////////////////////////////////////f////////////9////w/+//////////////////////////8HAAAAAADg//////////8/AAAAAID/wfgDAP7//////////////////////38AAAD///8PwP///////////////////////////////////////////////////////////////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
-const TIP_LOWER = new THREE.Vector3(0, -0.112, 0.694);   // the lower front teeth's biting edge, in denture units
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const MODEL_IRIS = 27;        // the eyeball model's own iris, degrees from its front
 const NECK = 0.27;            // about where her neck starts (m); the head turns about 6 cm above
@@ -30,21 +51,20 @@ export class Avatar {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(28, 1, 0.01, 50);
     this.controls = new OrbitControls(this.camera, canvas);
     Object.assign(this.controls, { enablePan: false, enableZoom: false, enableDamping: true,
       minPolarAngle: Math.PI * 0.4, maxPolarAngle: Math.PI * 0.6, minAzimuthAngle: -0.6, maxAzimuthAngle: 0.6 });
-    this.scene.add(new THREE.HemisphereLight(0xfff4fa, 0x3a3050, 1.5));
-    const key = new THREE.DirectionalLight(0xffffff, 2.0); key.position.set(1, 1.6, 2.4); this.scene.add(key);
-    const fill = new THREE.DirectionalLight(0xffe6f0, 0.7); fill.position.set(-1.6, 0.4, 1.6); this.scene.add(fill);
-    const rim = new THREE.DirectionalLight(0xb89cff, 1.6); rim.position.set(-1.5, 1.4, -2); this.scene.add(rim);
+    // the same lights as the playground pages (talking test, teeth, eyeballs),
+    // no tone mapping, so she looks as she does there
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#40384a', 1.6));
+    const key = new THREE.DirectionalLight('#ffffff', 1.6); key.position.set(0.4, 0.8, 1); this.scene.add(key);
+    const fill = new THREE.DirectionalLight('#ffffff', 0.6); fill.position.set(-0.3, -0.2, 0.6); this.scene.add(fill);
     this.uHead = { value: new THREE.Matrix4() };
     this.gaze = { now: new THREE.Vector2(), goal: new THREE.Vector2(), next: 1 };
     this.gestures = [];
-    this.shape = emptyShape(); this.goal = emptyShape();
+    this.shape = { ...VISEMES.rest }; this.goal = { ...VISEMES.rest };
     this.lips = null; this.held = null;
     addEventListener('resize', () => this.resize());
     this.resize();
@@ -70,12 +90,12 @@ export class Avatar {
     const rest = Promise.all([
       glb(`${dir}front2-hair.glb?v=1`), glb(`${dir}parts/teeth.glb?v=1`), glb(`${dir}parts/eyeball.glb?v=1`), tex(`${dir}parts/eyeball-color.jpg?v=1`),
       bytes(`${dir}talk-front2.bin?v=2`), bytes(`${dir}front2-teeth-segments.bin?v=18`), json(`${dir}front2-teeth-segments.json?v=18`),
-      json(`${dir}teeth-page-front2.json?v=1`), json(`${dir}eyes-setup-front2.json?v=1`),
+      json(`${dir}teeth-setup-front2.json?v=2`), json(`${dir}eyes-setup-front2.json?v=1`),
     ]);
     const head = await loader.loadAsync(url, (e) => e.total && onProgress(e.loaded / e.total)).then(first);
     const [hair, teeth, eyeball, irisTex, talkBuf, labelsBuf, segInfo, teethSet, eyesSet] = await rest;
     const labels = new Uint8Array(labelsBuf), names = segInfo.segments.map((s) => s.name);
-    this.T = teethSet.params; this.E = eyesSet.params;
+    this.S = teethSet; this.E = eyesSet.params;
 
     this.model = new THREE.Group();
     this.scene.add(this.model);
@@ -165,7 +185,8 @@ export class Avatar {
     const h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len)));
     if (h.vertices !== n) throw new Error('talk-front2.bin does not match the head');
     const c = h.count; let o = 4 + len;
-    const T = { names: h.shapes, d: {}, dn: {} };
+    const T = { names: h.shapes, d: {}, dn: {}, open: h.openDeg };
+    this.hinge = new THREE.Vector3(...h.hinge);
     T.idx = new Uint32Array(buf.slice(o, o + 4 * c)); o += 4 * c;
     T.w = Float32Array.from(new Uint16Array(buf.slice(o, o + 2 * c)), (x) => x / 65535); o += 2 * c;
     for (const s of h.shapes) { T.d[s] = Float32Array.from(new Int16Array(buf.slice(o, o + 6 * c)), (x) => x * h.unit); o += 6 * c; }
@@ -174,7 +195,7 @@ export class Avatar {
   }
 
   addTeeth(src) {
-    const P = this.T, mat = src.material.clone();
+    const mat = src.material.clone();
     const row = (upper) => {
       const g0 = src.geometry.index ? src.geometry.toNonIndexed() : src.geometry.clone(), keep = [];
       for (let f = 0; f < g0.attributes.position.count; f += 3) if (!LOWER(f / 3) === upper) keep.push(f);
@@ -188,23 +209,19 @@ export class Avatar {
       this.model.add(mesh); return mesh;
     };
     this.upper = row(true); this.lower = row(false);
-    const s = UNIT * P.size / 100;
-    this.D = new THREE.Matrix4().compose(new THREE.Vector3(P.x / 1000, P.y / 1000, P.z / 1000),
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(rad(P.pitch), rad(P.yaw), rad(P.roll), 'YXZ')),
-      new THREE.Vector3(s * P.width / 100, s, s * P.depth / 100));
-    this.hinge = new THREE.Vector3(0, P.hingeY / 1000, P.hingeZ / 1000);
-    const tip = TIP_LOWER.clone().applyMatrix4(this.D);
-    this.lowerShut = new THREE.Matrix4().makeTranslation(P.lowX / 1000, P.lowY / 1000, P.lowZ / 1000)
-      .multiply(new THREE.Matrix4().makeTranslation(tip.x, tip.y, tip.z))
-      .multiply(new THREE.Matrix4().makeRotationX(rad(P.lowTilt || 0)))
-      .multiply(new THREE.Matrix4().makeTranslation(-tip.x, -tip.y, -tip.z)).multiply(this.D);
+    // as the talking test places it (models/teeth-setup-front2.json)
+    const S = this.S, sc = UNIT * S.teeth.size / 100;
+    this.D = new THREE.Matrix4().compose(new THREE.Vector3(S.teeth.x / 1000, S.teeth.y / 1000, S.teeth.z / 1000),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rad(S.teeth.tilt), rad(S.teeth.turn), rad(S.teeth.roll), 'YXZ')),
+      new THREE.Vector3(sc * S.teeth.width / 100, sc, sc * S.teeth.depth / 100));
+    this.lowerShut = new THREE.Matrix4().makeTranslation(S.lower.x / 1000, S.lower.y / 1000, S.lower.z / 1000).multiply(this.D);
   }
 
   // The mouth: p = { jaw (degrees), lipsMeet, round, wide }.
   pose(p) {
-    const T = this.talk, P = this.T, base = this.base, baseN = this.baseN;
+    const T = this.talk, base = this.base, baseN = this.baseN;
     const pos = this.geo.attributes.position.array, nor = this.geo.attributes.normal.array;
-    const a = T.names.map((s) => (s === 'jaw' ? 0 : p[s] || 0)), turn = rad((p.jaw || 0) - P.maxAngle);
+    const a = T.names.map((s) => (s === 'jaw' ? 0 : p[s] || 0)), turn = rad((p.jaw || 0) - T.open);
     const hy = this.hinge.y, hz = this.hinge.z;
     for (let j = 0; j < T.idx.length; j++) {
       const v = T.idx[j];
@@ -380,17 +397,12 @@ export class Avatar {
       // the mouth shape: from the sounds when their timing is known, else loudness
       const g = this.goal;
       if (this.held) Object.assign(g, this.held);
-      else if (this.lips) { shapeAt(this.lips.keys, this.lips.time(), g); const en = 0.85 + 0.3 * Math.min(1, L); g.jaw *= en; }
-      else { Object.assign(g, emptyShape()); g.jaw = 0.0095 * L; }
+      else if (this.lips) { visemeAt(this.lips.keys, this.lips.time(), g); g.jaw *= 0.85 + 0.3 * Math.min(1, L); }
+      else { const o = Math.min(1, L); Object.assign(g, VISEMES.rest); g.jaw = 9 * o; g.lipsMeet = 1 - smooth(0, 0.25, o); }
       const dt = Math.min(0.05, Math.max(0, t - (this.lastT ?? t))); this.lastT = t;
       const follow = this.held ? 1 : 1 - Math.exp(-dt / 0.03);
       for (const p in this.shape) this.shape[p] += (g[p] - this.shape[p]) * follow;
-      const s = this.shape, open = Math.min(1, s.jaw / 0.0115);
-      this.pose({
-        jaw: open * 11,
-        lipsMeet: Math.max(s.press, 0.35 * s.fv, 1 - smooth(0, 0.0022, s.jaw)),
-        round: s.round, wide: s.wide,
-      });
+      this.pose(this.shape);
       const gz = this.lookAt(t);
       for (const side of ['L', 'R']) {
         const out = side === 'L' ? -1 : 1;
