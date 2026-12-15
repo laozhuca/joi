@@ -1,6 +1,8 @@
 // Teeth and jaw hinge playground: the denture model (models/parts/teeth.glb, a
 // Meshy model with an upper and a lower row) fitted into the open-mouthed head
-// (models/joi-head.glb). The upper row is fixed to the head; the lower row
+// (models/joi-head.glb). A second head can be chosen: the frontal,
+// symmetrical Meshy model (models/front2-head.glb, parts in
+// models/front2-teeth-segments.*), which has no closing shape yet. The upper row is fixed to the head; the lower row
 // turns about the jaw hinge, an axis across the head through two points just
 // in front of the ears. The mouth slider also closes the head's mouth with the
 // closing shape (models/mouth.bin). The fit is measured against the head's own
@@ -10,8 +12,23 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-const STORE = 'joi-teeth-setup';
-const DOC = 'teeth/setup';
+// Two heads to fit the denture into: her head (open), and the frontal,
+// symmetrical Meshy model (front2, parts as painted in the segments
+// playground). Each has its own settings and its own save.
+const MODEL_STORE = 'joi-teeth-model';
+let MODEL = 'open';
+try { if (localStorage.getItem(MODEL_STORE) === 'front2') MODEL = 'front2'; } catch { /* fine */ }
+{
+  const sel = document.getElementById('model');
+  sel.value = MODEL;
+  sel.onchange = () => { try { localStorage.setItem(MODEL_STORE, sel.value); } catch { /* fine */ } location.reload(); };
+}
+const FRONT = MODEL === 'front2';
+const URLS = (window.JOI_TEETH_MODELS ?? {})[MODEL] ?? {};
+const STORE = FRONT ? 'joi-teeth-setup-front2' : 'joi-teeth-setup';
+const DOC = FRONT ? 'teeth/setup-front2' : 'teeth/setup';
+// her middle (x): her head is 3 mm off x = 0, the frontal model is turned to it
+const CX = FRONT ? 0 : 0.003;
 const UNIT = 0.04;            // metres per denture model unit at size 100 %
 // Which triangles of the denture model belong to the lower row, and which
 // are crowns (the white of the teeth), one bit per triangle in the model's
@@ -27,7 +44,15 @@ const TIP = { upper: new THREE.Vector3(0, 0.032, 0.649), lower: new THREE.Vector
 
 // Settings: lengths in millimetres (head coordinates: x to her left, y up,
 // z forward), angles in degrees, sizes in percent.
-const DEFAULTS = {
+const DEFAULTS = FRONT ? {
+  // her head's setup, refitted to the frontal model's own teeth with the
+  // denture kept centred and straight (no left/right, turn or roll): height
+  // and size of the upper row, then the hinge and how far it turns
+  open: 100, maxAngle: 12,
+  x: 0, y: 452.3, z: 112.5, pitch: 27.8, yaw: 0, roll: 0, size: 92, width: 108.5, depth: 115,
+  lowX: 0, lowY: 2.8, lowZ: -2.4,
+  hingeX: 62, hingeY: 479.8, hingeZ: -0.5,
+} : {
   // as set by hand in this playground and saved (models/teeth-setup.json)
   open: 100, maxAngle: 12.6,
   x: 0, y: 454.3, z: 112.5, pitch: 27.8, yaw: 0, roll: 0, size: 92.5, width: 108.5, depth: 115,
@@ -81,11 +106,11 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 const VIEWS = {
-  front: [[0.003, 0.45, 0.62], [0.003, 0.44, 0.09]],
-  mouth: [[0.003, 0.445, 0.33], [0.003, 0.435, 0.1]],
-  side: [[0.52, 0.46, 0.08], [0.003, 0.45, 0.07]],
-  three: [[0.36, 0.48, 0.45], [0.003, 0.44, 0.08]],
-  below: [[0.05, 0.18, 0.42], [0.003, 0.44, 0.08]],
+  front: [[CX, 0.45, 0.62], [CX, 0.44, 0.09]],
+  mouth: [[CX, 0.445, 0.33], [CX, 0.435, 0.1]],
+  side: [[0.52, 0.46, 0.08], [CX, 0.45, 0.07]],
+  three: [[0.36, 0.48, 0.45], [CX, 0.44, 0.08]],
+  below: [[0.05, 0.18, 0.42], [CX, 0.44, 0.08]],
 };
 function view(name) {
   const [from, at] = VIEWS[name];
@@ -93,7 +118,7 @@ function view(name) {
 }
 view('three');
 // Cut away her left half (x > the middle), to see the teeth in side section.
-const cutPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0.003);
+const cutPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), CX);
 const clipping = [];
 
 // ---- load ------------------------------------------------------------------
@@ -101,15 +126,16 @@ const loader = new GLTFLoader();
 const firstMesh = (g) => { let m; g.scene.traverse((o) => { if (o.isMesh && !m) m = o; }); return m; };
 const bytes = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.arrayBuffer(); });
 const [headSrc, teethSrc, mouthBuf, labels, segInfo] = await Promise.all([
-  loader.loadAsync(window.JOI_HEAD_URL ?? './models/joi-head.glb').then(firstMesh),
+  loader.loadAsync(FRONT ? (URLS.head ?? './models/front2-head.glb') : (window.JOI_HEAD_URL ?? './models/joi-head.glb')).then(firstMesh),
   loader.loadAsync(window.JOI_TEETH_URL ?? './models/parts/teeth.glb').then(firstMesh),
-  window.JOI_MOUTH_B64_URL
+  // the frontal model has no closing shape yet: its skin stays open
+  FRONT ? null : window.JOI_MOUTH_B64_URL
     ? fetch(window.JOI_MOUTH_B64_URL).then((r) => r.text()).then((t) => Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)).buffer)
     : bytes('./models/mouth.bin'),
-  window.JOI_LABELS_B64_URL
-    ? fetch(window.JOI_LABELS_B64_URL).then((r) => r.text()).then((t) => Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)))
-    : bytes('./models/segments.bin').then((b) => new Uint8Array(b)),
-  fetch(window.JOI_SEGMENTS_URL ?? './models/segments.json').then((r) => r.json()),
+  (FRONT ? URLS.labels : window.JOI_LABELS_B64_URL)
+    ? fetch(FRONT ? URLS.labels : window.JOI_LABELS_B64_URL).then((r) => r.text()).then((t) => Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)))
+    : bytes(FRONT ? './models/front2-teeth-segments.bin' : './models/segments.bin').then((b) => new Uint8Array(b)),
+  fetch(FRONT ? (URLS.segments ?? './models/front2-teeth-segments.json') : (window.JOI_SEGMENTS_URL ?? './models/segments.json')).then((r) => r.json()),
 ]);
 
 // The head: one geometry, its triangles sorted into two groups, the skin and
@@ -137,7 +163,7 @@ const baseN = Float32Array.from(geo.attributes.normal.array);
 // The closing shape: (dx, dy, dz) for the vertices it moves, and their normals
 // once closed (see scripts/rebuild/mouth/pack_mouth.py).
 const close = new Float32Array(n * 3), closeN = Float32Array.from(baseN);
-{
+if (mouthBuf) {
   const len = new DataView(mouthBuf).getUint32(0, true);
   const h = JSON.parse(new TextDecoder().decode(new Uint8Array(mouthBuf, 4, len)));
   if (h.vertices !== n) throw new Error('mouth.bin does not match the head');
@@ -173,10 +199,16 @@ const headRows = { upper: [], lower: [] };
   for (let k = geo.groups[1].start; k < geo.groups[1].start + geo.groups[1].count; k++) {
     const v = idx[k]; if (seen[v]) continue; seen[v] = 1;
     const q = new THREE.Vector3(base[3 * v], base[3 * v + 1], base[3 * v + 2]);
-    headRows[q.y > 0.435 ? 'upper' : 'lower'].push(q);
+    (q.y > 0 ? headRows.all ??= [] : []).push(q);
   }
+  // upper and lower rows: split at the widest gap in height between them
+  const ys = headRows.all.map((q) => q.y).sort((a, b) => a - b);
+  let cut = 0.435, wide = 0;
+  for (let i = 1; i < ys.length; i++) if (ys[i] - ys[i - 1] > wide) { wide = ys[i] - ys[i - 1]; cut = (ys[i] + ys[i - 1]) / 2; }
+  for (const q of headRows.all) headRows[q.y > cut ? 'upper' : 'lower'].push(q);
+  delete headRows.all;
 }
-const mid = (rows, upper) => rows.filter((q) => Math.abs(q.x - 0.003) < 0.006)
+const mid = (rows, upper) => rows.filter((q) => Math.abs(q.x - CX) < 0.006)
   .reduce((a, q) => (!a || (upper ? q.y < a.y : q.y > a.y) ? q : a), null);
 const headTip = { upper: mid(headRows.upper, true), lower: mid(headRows.lower, false) };
 
@@ -225,7 +257,7 @@ for (const o of [axis, jawLine, arc]) { o.renderOrder = 10; scene.add(o); }
 
 // ---- the mechanism -----------------------------------------------------------
 const rad = THREE.MathUtils.degToRad;
-const hinge = () => new THREE.Vector3(0.003, P.hingeY / 1000, P.hingeZ / 1000);
+const hinge = () => new THREE.Vector3(CX, P.hingeY / 1000, P.hingeZ / 1000);
 function dentureMatrix() {
   const s = UNIT * P.size / 100;
   return new THREE.Matrix4().compose(
