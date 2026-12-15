@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Joi: eyeballs</title>
+  <meta name="claude:search" content="A 3D playground for fitting a separate eyeball model into each eye of a stylised bald head: the head's painted eyes are cut away and an eyeball sits in each socket. Sliders for each eyeball's position, size, iris size and resting aim, linked left and right by mirroring, a gaze test to look around, and fit readouts. Similar to an eye rig or eyeball placement tool." />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    html, body { margin: 0; height: 100%; background: #16161c; color: #e8e6ef; font: 14px/1.4 system-ui, sans-serif; }
+    canvas { display: block; width: 100%; height: 100%; }
+    #panel { position: fixed; top: 12px; left: 12px; background: rgba(28, 28, 36, 0.92); border-radius: 10px; padding: 10px 14px; width: 300px; max-height: calc(100% - 44px); overflow: auto; }
+    #panel h1 { font-size: 15px; margin: 0 0 4px; }
+    h2 { font-size: 13px; margin: 10px 0 2px; color: #c9c6d6; display: flex; align-items: center; }
+    h2 button { flex: none; margin-left: auto; font-size: 11px; padding: 2px 6px; }
+    .hint { color: #8d8a99; font-size: 12px; margin: 2px 0 6px; }
+    .sl { display: grid; grid-template-columns: 92px 1fr 62px; align-items: center; gap: 6px; padding: 1px 0; font-size: 13px; }
+    .sl input[type=number] { width: 100%; box-sizing: border-box; background: #23232c; color: inherit; border: 1px solid #44444f; border-radius: 5px; padding: 1px 4px; font: inherit; font-size: 12px; }
+    .sl span.u { display: none; }
+    input[type=range] { width: 100%; }
+    #gaze-row { background: #2b2b38; border: 1px solid #ffd166; border-radius: 8px; padding: 4px 8px; margin: 6px 0; }
+    .row { display: flex; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
+    button { flex: 1; background: #34343f; color: inherit; border: 0; border-radius: 6px; padding: 5px 8px; cursor: pointer; font: inherit; font-size: 13px; }
+    button:hover { background: #44444f; }
+    button:disabled { opacity: 0.45; cursor: default; }
+    select { flex: 1; min-width: 0; background: #34343f; color: inherit; border: 0; border-radius: 6px; padding: 4px; font: inherit; font-size: 13px; }
+    label { display: flex; align-items: center; gap: 8px; padding: 2px 0; cursor: pointer; user-select: none; font-size: 13px; }
+    .opt { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 6px; padding: 2px 0; font-size: 13px; }
+    #fit { background: #23232c; border-radius: 8px; padding: 6px 8px; font-size: 12.5px; margin: 6px 0; }
+    #fit div { display: flex; justify-content: space-between; gap: 8px; }
+    #fit b { font-weight: 600; }
+    .good { color: #80ed99; } .fair { color: #ffd166; } .bad { color: #ff6b6b; }
+    #save { background: #2d6a4f; } #save:hover { background: #357a5b; }
+    #status { position: fixed; bottom: 12px; right: 12px; left: 340px; text-align: right; color: #8d8a99; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="panel">
+    <h1>Eyeballs</h1>
+    <div class="row" style="align-items:center">Model <select id="model">
+      <option value="front2">Open mouth (Meshy, frontal, symmetrical, 30k triangles)</option>
+      <option value="open">Open mouth (her head)</option>
+    </select></div>
+    <div class="hint">The eyeball model in place of the head's painted eyes. The parts ticked under Cut away are removed from the head; each eyeball sits in its eye, and the two look around together (the dashed lines show where they look).</div>
+    <div id="gaze-row"></div>
+    <div id="fit"></div>
+    <div id="controls"></div>
+    <h2>Cut away</h2>
+    <div id="parts"></div>
+    <h2>View</h2>
+    <div class="opt">Skin <select id="skin"><option value="solid">Solid</option><option value="see">See-through</option><option value="hide">Hidden</option></select></div>
+    <div class="opt">Cut-away parts <select id="cutparts"><option value="hide">Hidden</option><option value="red">Red see-through</option><option value="painted">As painted</option></select></div>
+    <div class="opt">Eyeballs <select id="balls"><option value="solid">As made</option><option value="tint">Blue</option><option value="hide">Hidden</option></select></div>
+    <label><input type="checkbox" id="cut" /> Cut through the left eye (side section)</label>
+    <label><input type="checkbox" id="showaim" checked /> Show where they look</label>
+    <div class="row"><button data-cam="front">Front</button><button data-cam="eyes">Eyes</button><button data-cam="left">Left eye</button><button data-cam="side">Side</button><button data-cam="three">¾</button><button data-cam="below">Below</button></div>
+    <hr style="border:0;border-top:1px solid #3a3a46" />
+    <div class="row"><button id="undo" disabled>Undo</button><button id="reset">Reset all</button></div>
+    <div class="row"><button id="save" hidden>Save for Claude</button></div>
+    <div class="hint" id="save-note"></div>
+  </div>
+  <div id="status">Loading…</div>
+  <script type="module" src="./eyeballs.js"></script>
+</body>
+</html>

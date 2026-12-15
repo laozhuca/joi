@@ -1,0 +1,453 @@
+// Eyeballs playground: the standalone eyeball model (models/parts/eyeball.glb,
+// its iris recoloured to her blue: models/parts/eyeball-color.jpg) put in
+// place of the head's painted eyes. The head's parts "Eyeball Left" and
+// "Eyeball Right" (and, if ticked, "Eye Left" / "Eye Right") are cut away and
+// an eyeball sits in each eye, to be tuned: where it is, its size, the size of
+// its iris and where it looks at rest; then the two can look around together.
+// Two heads, as on the teeth page: her head (open) and the frontal,
+// symmetrical Meshy model (front2), each with its own settings and save.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const MODEL_STORE = 'joi-eyes-model';
+let MODEL = 'front2';
+try { if (localStorage.getItem(MODEL_STORE) === 'open') MODEL = 'open'; } catch { /* fine */ }
+{
+  const sel = document.getElementById('model');
+  sel.value = MODEL;
+  sel.onchange = () => { try { localStorage.setItem(MODEL_STORE, sel.value); } catch { /* fine */ } location.reload(); };
+}
+const FRONT = MODEL === 'front2';
+const CFG = window.JOI_EYES ?? {};
+const URLS = CFG[MODEL] ?? {};
+const STORE = FRONT ? 'joi-eyes-setup-front2' : 'joi-eyes-setup';
+const DOC = FRONT ? 'eyes/setup-front2' : 'eyes/setup';
+// her middle (x): her head is 3 mm off x = 0, the frontal model is turned to it
+const CX = FRONT ? 0 : 3;   // mm
+
+// Settings, per eye (L: the part "Eyeball Left", at x below the middle; R:
+// "Eyeball Right"): centre (mm, head coordinates: x across, y up, z forward),
+// size (the ball's radius, mm), iris (its size, degrees from the front of the
+// ball), yaw and pitch (where it looks at rest, degrees: + outwards / + up).
+// Linked: the right eye is the left one mirrored across her middle.
+const DEFAULTS = FRONT ? {
+  // a sphere fitted to the frontal model's painted eyeballs (both sides, mirrored)
+  link: true, gazeX: 0, gazeY: 0,
+  Lx: -52.4, Ly: 546.3, Lz: 108.6, Lsize: 28.4, Liris: 16, Lyaw: 0, Lpitch: 0,
+  Rx: 52.4, Ry: 546.3, Rz: 108.6, Rsize: 28.4, Riris: 16, Ryaw: 0, Rpitch: 0,
+} : {
+  // a sphere fitted to each of her head's painted eyeballs (she is not quite
+  // symmetrical, so the two are not linked)
+  link: false, gazeX: 0, gazeY: 0,
+  Lx: -52.7, Ly: 547.8, Lz: 108.8, Lsize: 28.7, Liris: 16.3, Lyaw: 0, Lpitch: 0,
+  Rx: 54.3, Ry: 548.6, Rz: 99.7, Rsize: 29.5, Riris: 16.2, Ryaw: 0, Rpitch: 0,
+};
+const EYE_CONTROLS = (s) => [
+  [s + 'x', 'Left/right', CX - 110, CX + 110, 0.1, 'mm'], [s + 'y', 'Height', 480, 620, 0.1, 'mm'], [s + 'z', 'Forward', 40, 160, 0.1, 'mm'],
+  [s + 'size', 'Size (radius)', 8, 60, 0.1, 'mm'], [s + 'iris', 'Iris size', 6, 40, 0.1, '°'],
+  [s + 'yaw', 'Looks out', -30, 30, 0.1, '°'], [s + 'pitch', 'Looks up', -30, 30, 0.1, '°'],
+];
+const KEYS = ['x', 'y', 'z', 'size', 'iris', 'yaw', 'pitch'];
+let P = { ...DEFAULTS };
+try { P = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE) || '{}').params }; } catch { /* defaults */ }
+// the right eye from the left, mirrored
+function mirror() {
+  if (!P.link) return;
+  P.Rx = Math.round((2 * CX - P.Lx) * 1000) / 1000;
+  for (const k of ['y', 'z', 'size', 'iris', 'yaw', 'pitch']) P['R' + k] = P['L' + k];
+}
+mirror();
+
+// ---- scene -----------------------------------------------------------------
+const canvas = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.localClippingEnabled = true;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#16161c');
+const camera = new THREE.PerspectiveCamera(30, 1, 0.005, 10);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight('#ffffff', '#40384a', 1.6));
+const key = new THREE.DirectionalLight('#ffffff', 1.6);
+key.position.set(0.4, 0.8, 1);
+scene.add(key);
+const fill = new THREE.DirectionalLight('#ffffff', 0.6);
+fill.position.set(-0.3, -0.2, 0.6);
+scene.add(fill);
+const status = document.getElementById('status');
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+const cx = CX / 1000;
+const VIEWS = {
+  front: () => [[cx, 0.52, 0.66], [cx, 0.5, 0.09]],
+  eyes: () => [[cx - 0.03, 0.548, 0.38], [cx - 0.03, 0.546, 0.1]],
+  left: () => [[P.Lx / 1000 - 0.05, 0.55, 0.28], [P.Lx / 1000, 0.546, 0.1]],
+  side: () => [[-0.5, 0.55, 0.1], [cx, 0.54, 0.08]],
+  three: () => [[-0.3, 0.6, 0.42], [cx, 0.54, 0.09]],
+  below: () => [[cx, 0.4, 0.45], [cx, 0.54, 0.09]],
+};
+function view(name) {
+  const [from, at] = VIEWS[name]();
+  camera.position.set(...from); controls.target.set(...at); controls.update();
+}
+view('eyes');
+// Cut through the left eye's middle (x = its centre), keeping the right of it,
+// to see the ball in the socket from the side.
+const cutPlane = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
+const clipping = [];
+
+// ---- load ------------------------------------------------------------------
+const loader = new GLTFLoader();
+const firstMesh = (g) => { let m; g.scene.traverse((o) => { if (o.isMesh && !m) m = o; }); return m; };
+const b64 = (url) => fetch(url).then((r) => r.text()).then((t) => Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)));
+const bytes = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.arrayBuffer(); }).then((b) => new Uint8Array(b));
+const [headSrc, eyeSrc, irisTex, labels, segInfo] = await Promise.all([
+  loader.loadAsync(URLS.head ?? (FRONT ? './models/front2-head.glb' : './models/joi-head.glb')).then(firstMesh),
+  loader.loadAsync(CFG.eyeball ?? './models/parts/eyeball.glb').then(firstMesh),
+  new THREE.TextureLoader().loadAsync(CFG.iris ?? './models/parts/eyeball-color.jpg').then((t) => { t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return t; }).catch(() => null),
+  URLS.labels ? b64(URLS.labels) : bytes(FRONT ? './models/front2-teeth-segments.bin' : './models/segments.bin'),
+  fetch(URLS.segments ?? (FRONT ? './models/front2-teeth-segments.json' : './models/segments.json')).then((r) => r.json()),
+]);
+const names = segInfo.segments.map((s) => s.name);
+const geo = headSrc.geometry;
+const n = geo.attributes.position.count;
+const pos = geo.attributes.position.array;
+const triIdx = Uint32Array.from(geo.index.array);
+if (labels.length !== triIdx.length / 3) status.textContent = 'The parts do not match the head model';
+
+// The head: its skin, and the cut-away parts (drawn as chosen in View).
+const CUTTABLE = ['Eyeball Left', 'Eyeball Right', 'Eye Left', 'Eye Right'].filter((p) => names.includes(p));
+const skinMat = headSrc.material.clone();
+skinMat.side = THREE.DoubleSide;
+const cutRed = new THREE.MeshStandardMaterial({ color: '#ff4d4d', transparent: true, opacity: 0.4, depthWrite: false, side: THREE.DoubleSide });
+const cutPainted = headSrc.material.clone();
+const head = new THREE.Mesh(geo, [skinMat, cutRed]);
+scene.add(head);
+let cutSet = new Set(['Eyeball Left', 'Eyeball Right']);
+function regroup() {
+  const cut = new Set([...cutSet].map((p) => names.indexOf(p)));
+  const a = [], b = [];
+  for (let f = 0; f < labels.length; f++) (cut.has(labels[f]) ? b : a).push(triIdx[3 * f], triIdx[3 * f + 1], triIdx[3 * f + 2]);
+  geo.setIndex([...a, ...b]); geo.clearGroups(); geo.addGroup(0, a.length, 0); geo.addGroup(a.length, b.length, 1);
+}
+// each part's vertices
+const partVerts = {};
+{
+  const seen = names.map(() => new Uint8Array(n));
+  for (let f = 0; f < labels.length; f++) for (let k = 0; k < 3; k++) seen[labels[f]][triIdx[3 * f + k]] = 1;
+  // (a Left or Right part keeps only its own side's: her head's Eyeball Right
+  // has a few stray triangles on the left eye)
+  names.forEach((p, i) => {
+    const side = / Left$/.test(p) ? -1 : / Right$/.test(p) ? 1 : 0, vs = [];
+    for (let v = 0; v < n; v++) if (seen[i][v] && (!side || (pos[3 * v] * 1000 - CX) * side > 0)) vs.push(v);
+    partVerts[p] = vs;
+  });
+}
+const V = (v) => new THREE.Vector3(pos[3 * v], pos[3 * v + 1], pos[3 * v + 2]);
+
+// The eyeball model: centred, iris towards +z, radius ~0.95. Made radius 1
+// with its iris widened or shrunk to the chosen size (degrees from the front;
+// the model's own is about 27), the white kept where it is.
+const MODEL_IRIS = 27;
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const eyeBase = eyeSrc.geometry.clone();
+let rMax = 0;
+{ const p = eyeBase.attributes.position; for (let k = 0; k < p.count; k++) rMax = Math.max(rMax, Math.hypot(p.getX(k), p.getY(k), p.getZ(k))); }
+function eyeballGeometry(irisDeg) {
+  const g = eyeBase.clone(), p = g.attributes.position, k0 = irisDeg / MODEL_IRIS;
+  for (let k = 0; k < p.count; k++) {
+    const x = p.getX(k), y = p.getY(k), z = p.getZ(k), l = Math.hypot(x, y, z) || 1;
+    const th = Math.acos(Math.min(1, Math.max(-1, z / l))), deg = th * 180 / Math.PI;
+    const th2 = th * (k0 + (1 - k0) * smooth(Math.max(irisDeg, MODEL_IRIS) * 0.95, 70, deg)), ph = Math.atan2(y, x), r = l / rMax;
+    p.setXYZ(k, r * Math.sin(th2) * Math.cos(ph), r * Math.sin(th2) * Math.sin(ph), r * Math.cos(th2));
+  }
+  g.computeVertexNormals();
+  return g;
+}
+const eyeMat = eyeSrc.material.clone();
+if (irisTex) { eyeMat.map = irisTex; eyeMat.needsUpdate = true; }
+const tintMat = new THREE.MeshStandardMaterial({ color: '#4aa8ff', roughness: 0.4 });
+const eyes = {};
+for (const s of ['L', 'R']) {
+  const mesh = new THREE.Mesh(eyeballGeometry(P[s + 'iris']), eyeMat);
+  mesh.userData.iris = P[s + 'iris'];
+  mesh.rotation.order = 'YXZ';
+  // a line from the centre along where it looks
+  const ray = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 3)]), new THREE.LineDashedMaterial({ color: '#ffd166', dashSize: 0.1, gapSize: 0.08, depthTest: false }));
+  ray.computeLineDistances(); ray.renderOrder = 2; mesh.add(ray);
+  scene.add(mesh);
+  eyes[s] = { mesh, ray };
+}
+const rad = THREE.MathUtils.degToRad;
+
+function update() {
+  mirror();
+  for (const s of ['L', 'R']) {
+    const { mesh } = eyes[s];
+    if (mesh.userData.iris !== P[s + 'iris']) { mesh.geometry.dispose(); mesh.geometry = eyeballGeometry(P[s + 'iris']); mesh.userData.iris = P[s + 'iris']; }
+    mesh.position.set(P[s + 'x'] / 1000, P[s + 'y'] / 1000, P[s + 'z'] / 1000);
+    mesh.scale.setScalar(P[s + 'size'] / 1000);
+    const out = s === 'L' ? -1 : 1;     // outwards: away from her middle
+    mesh.rotation.set(-rad(P[s + 'pitch'] + P.gazeY), rad(out * P[s + 'yaw'] + P.gazeX), 0);
+  }
+  cutPlane.constant = -P.Lx / 1000;
+  for (const s of ['R']) for (const k of KEYS) { const el = inputs[s + k]; if (el) el.disable(P.link); }
+  scheduleFit();
+}
+
+// ---- the fit -----------------------------------------------------------------
+// For each eye: how far the head's painted eyeball is from the ball's surface
+// (mean, + outside it), and the most the ball pokes out through the skin left
+// round it (the parts not cut away, within the ball's reach).
+const fitBox = document.getElementById('fit');
+const grade = (mm, ok = 0.5, fair = 1.5) => (mm <= ok ? 'good' : mm <= fair ? 'fair' : 'bad');
+let fitTimer = null, lastFit = null;
+function scheduleFit() { clearTimeout(fitTimer); fitTimer = setTimeout(measure, 120); }
+const SIDE = { L: 'Left', R: 'Right' };
+function measure() {
+  const cutIdx = new Set([...cutSet].map((p) => names.indexOf(p)));
+  const fit = {};
+  for (const s of ['L', 'R']) {
+    const c = new THREE.Vector3(P[s + 'x'], P[s + 'y'], P[s + 'z']).multiplyScalar(0.001), r = P[s + 'size'] / 1000;
+    const painted = partVerts['Eyeball ' + SIDE[s]] ?? [];
+    let sum = 0, sumAbs = 0;
+    for (const v of painted) { const d = V(v).distanceTo(c) - r; sum += d; sumAbs += Math.abs(d); }
+    let poke = 0, pokeAt = null;
+    names.forEach((p, i) => {
+      if (cutIdx.has(i) || /^Eyeball/.test(p)) return;
+      for (const v of partVerts[p]) { const q = V(v), d = r - q.distanceTo(c); if (d > poke && q.z > c.z) { poke = d; pokeAt = p; } }
+    });
+    fit[s] = { paintedOffMm: +(sum / Math.max(1, painted.length) * 1000).toFixed(2), paintedOffAbsMm: +(sumAbs / Math.max(1, painted.length) * 1000).toFixed(2), pokesThroughMm: +(poke * 1000).toFixed(2), pokesThrough: pokeAt };
+  }
+  fit.apartMm = +(Math.abs(P.Rx - P.Lx)).toFixed(1);
+  lastFit = fit;
+  const row = (label, val, cls = '') => `<div><span>${label}</span><b class="${cls}">${val}</b></div>`;
+  fitBox.innerHTML = ['L', 'R'].map((s) => {
+    const f = fit[s];
+    return `<div style="margin-top:2px;color:#c9c6d6">${SIDE[s]} eye</div>`
+      + row('Painted eyeball to the ball', `${f.paintedOffAbsMm.toFixed(1)} mm (${f.paintedOffMm >= 0 ? 'outside' : 'inside'})`, grade(f.paintedOffAbsMm))
+      + row('Ball through the skin', f.pokesThroughMm > 0.05 ? `${f.pokesThroughMm.toFixed(1)} mm (${f.pokesThrough})` : 'no', f.pokesThroughMm > 0.05 ? grade(f.pokesThroughMm, 0.2, 1) : 'good');
+  }).join('') + row('Centres apart', `${fit.apartMm.toFixed(1)} mm`);
+}
+// Sphere through the painted eyeball (least squares), per eye; linked, the
+// two mirrored and averaged.
+function sphereFit(vs) {
+  // solve for c, k in |p|^2 = 2 p.c + k
+  const A = Array.from({ length: 4 }, () => new Float64Array(4)), b = new Float64Array(4);
+  for (const v of vs) {
+    const p = V(v), row = [2 * p.x, 2 * p.y, 2 * p.z, 1], y = p.lengthSq();
+    for (let i = 0; i < 4; i++) { b[i] += row[i] * y; for (let j = 0; j < 4; j++) A[i][j] += row[i] * row[j]; }
+  }
+  for (let i = 0; i < 4; i++) {   // Gauss-Jordan
+    let m = i; for (let j = i + 1; j < 4; j++) if (Math.abs(A[j][i]) > Math.abs(A[m][i])) m = j;
+    [A[i], A[m]] = [A[m], A[i]]; [b[i], b[m]] = [b[m], b[i]];
+    for (let j = 0; j < 4; j++) if (j !== i) { const f = A[j][i] / A[i][i]; for (let k = i; k < 4; k++) A[j][k] -= f * A[i][k]; b[j] -= f * b[i]; }
+  }
+  const c = [0, 1, 2].map((i) => b[i] / A[i][i]), k = b[3] / A[3][3];
+  return { c, r: Math.sqrt(k + c[0] ** 2 + c[1] ** 2 + c[2] ** 2) };
+}
+function fitPainted() {
+  const f = { L: sphereFit(partVerts['Eyeball Left'] ?? []), R: sphereFit(partVerts['Eyeball Right'] ?? []) };
+  const r1 = (x) => Math.round(x * 10000) / 10;
+  if (P.link) {
+    const half = (f.R.c[0] - f.L.c[0]) / 2, mid = CX / 1000;
+    void half;
+    P.Lx = r1(mid - ((f.R.c[0] - mid) + (mid - f.L.c[0])) / 2);
+    P.Ly = r1((f.L.c[1] + f.R.c[1]) / 2); P.Lz = r1((f.L.c[2] + f.R.c[2]) / 2); P.Lsize = r1((f.L.r + f.R.r) / 2);
+  } else for (const s of ['L', 'R']) { P[s + 'x'] = r1(f[s].c[0]); P[s + 'y'] = r1(f[s].c[1]); P[s + 'z'] = r1(f[s].c[2]); P[s + 'size'] = r1(f[s].r); }
+}
+
+// ---- the panel ---------------------------------------------------------------
+const inputs = {};
+function slider(k, label, lo, hi, step, unit, parent) {
+  const el = document.createElement('div');
+  el.className = 'sl';
+  el.innerHTML = `<span>${label} <small style="color:#8d8a99">${unit}</small></span><input type="range" min="${lo}" max="${hi}" step="${step}"><input type="number" min="${lo}" max="${hi}" step="${step}">`;
+  const [range, num] = el.querySelectorAll('input');
+  const set = (v, from) => {
+    v = Number(v); if (!Number.isFinite(v)) return;
+    P[k] = v; if (from !== range) range.value = v; if (from !== num) num.value = +v.toFixed(3);
+    update(); if (P.link && k[0] === 'L') for (const kk of KEYS) inputs['R' + kk]?.(P['R' + kk]);
+  };
+  range.addEventListener('input', () => set(range.value, range));
+  num.addEventListener('input', () => set(num.value, num));
+  for (const e of [range, num]) { e.addEventListener('pointerdown', remember); e.addEventListener('focus', remember); e.addEventListener('change', () => { commit(); }); }
+  inputs[k] = (v) => { range.value = v; num.value = +Number(v).toFixed(3); };
+  inputs[k].disable = (d) => { range.disabled = num.disabled = d; el.style.opacity = d ? 0.55 : 1; };
+  parent.appendChild(el);
+}
+const gazeRow = document.getElementById('gaze-row');
+slider('gazeX', '<b>Look left/right</b>', -35, 35, 0.5, '°', gazeRow);
+slider('gazeY', '<b>Look up/down</b>', -30, 30, 0.5, '°', gazeRow);
+const play = document.createElement('div');
+play.className = 'row';
+play.innerHTML = '<button id="ahead">Look ahead</button><button id="animate">Look around</button>';
+gazeRow.appendChild(play);
+const box = document.getElementById('controls');
+const linkRow = document.createElement('label');
+linkRow.innerHTML = '<input type="checkbox" id="link"> Link both eyes (the right is the left mirrored)';
+box.appendChild(linkRow);
+const linkBox = linkRow.querySelector('input');
+linkBox.checked = !!P.link;
+linkBox.onchange = () => { remember(); P.link = linkBox.checked; update(); refresh(); commit(); };
+for (const s of ['L', 'R']) {
+  const h = document.createElement('h2');
+  h.innerHTML = `<span>${SIDE[s]} eye (Eyeball ${SIDE[s]})</span><button>Reset</button>`;
+  box.appendChild(h);
+  h.querySelector('button').onclick = () => { remember(); for (const k of KEYS) P[s + k] = DEFAULTS[s + k]; commit(); refresh(); };
+  for (const [k, label, lo, hi, step, unit] of EYE_CONTROLS(s)) slider(k, label, lo, hi, step, unit, box);
+}
+{
+  const r = document.createElement('div');
+  r.className = 'row';
+  r.innerHTML = '<button id="fit-painted" title="Place and size each ball as a sphere through the head\'s painted eyeball (linked: both, mirrored and averaged)">Fit to the painted eyes</button>';
+  box.appendChild(r);
+}
+function refresh() { linkBox.checked = !!P.link; for (const k of Object.keys(inputs)) inputs[k](P[k]); update(); }
+
+// Undo: the settings before each change.
+const undoStack = [];
+const undoBtn = document.getElementById('undo');
+let before = null;
+function remember() { if (!before) before = JSON.stringify(P); }
+function commit() {
+  if (before && before !== JSON.stringify(P)) { undoStack.push(before); if (undoStack.length > 200) undoStack.shift(); }
+  before = null;
+  undoBtn.disabled = !undoStack.length;
+  store();
+}
+undoBtn.onclick = () => {
+  const s = undoStack.pop(); if (!s) return;
+  P = { ...DEFAULTS, ...JSON.parse(s) }; undoBtn.disabled = !undoStack.length; store(); refresh();
+};
+addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement && e.target.type === 'number') return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undoBtn.onclick(); }
+});
+const resetBtn = document.getElementById('reset');
+let armed = null;
+resetBtn.onclick = () => {
+  if (!armed) { resetBtn.textContent = 'Click again to reset'; armed = setTimeout(() => { armed = null; resetBtn.textContent = 'Reset all'; }, 3000); return; }
+  clearTimeout(armed); armed = null; resetBtn.textContent = 'Reset all';
+  remember(); P = { ...DEFAULTS }; commit(); refresh();
+};
+document.getElementById('fit-painted').onclick = () => { remember(); fitPainted(); commit(); refresh(); };
+let anim = null;
+const stopAnim = () => { if (anim) { cancelAnimationFrame(anim); anim = null; document.getElementById('animate').textContent = 'Look around'; } };
+const setGaze = (x, y) => { P.gazeX = x; P.gazeY = y; inputs.gazeX(x); inputs.gazeY(y); update(); };
+document.getElementById('ahead').onclick = () => { stopAnim(); remember(); setGaze(0, 0); commit(); };
+document.getElementById('animate').onclick = (e) => {
+  if (anim) { stopAnim(); store(); return; }
+  e.target.textContent = 'Stop';
+  const t0 = performance.now();
+  const step = (t) => {
+    const s = (t - t0) / 1000;
+    setGaze(Math.round(25 * Math.sin(s * 1.1) * 10) / 10, Math.round(15 * Math.sin(s * 0.77 + 0.6) * 10) / 10);
+    anim = requestAnimationFrame(step);
+  };
+  anim = requestAnimationFrame(step);
+};
+
+// View options
+const skinSel = document.getElementById('skin'), cutSel = document.getElementById('cutparts'), ballSel = document.getElementById('balls');
+const partBoxes = document.getElementById('parts');
+for (const p of CUTTABLE) {
+  const l = document.createElement('label');
+  l.innerHTML = `<input type="checkbox" data-part="${p}"> ${p}`;
+  partBoxes.appendChild(l);
+}
+const partInputs = [...partBoxes.querySelectorAll('input')];
+function looks() {
+  cutSet = new Set(partInputs.filter((i) => i.checked).map((i) => i.dataset.part));
+  regroup();
+  const s = skinSel.value;
+  skinMat.transparent = s === 'see'; skinMat.opacity = s === 'see' ? 0.3 : 1; skinMat.depthWrite = s !== 'see';
+  skinMat.visible = s !== 'hide'; skinMat.needsUpdate = true;
+  head.material[1] = cutSel.value === 'painted' ? cutPainted : cutRed;
+  head.material[1].visible = cutSel.value !== 'hide';
+  for (const s2 of ['L', 'R']) { eyes[s2].mesh.material = ballSel.value === 'tint' ? tintMat : eyeMat; eyes[s2].mesh.visible = ballSel.value !== 'hide'; }
+  clipping.length = 0; if (document.getElementById('cut').checked) clipping.push(cutPlane);
+  for (const m of [skinMat, cutRed, cutPainted, eyeMat, tintMat]) { m.clippingPlanes = clipping.length ? clipping : null; m.needsUpdate = true; }
+  const on = document.getElementById('showaim').checked;
+  for (const s2 of ['L', 'R']) eyes[s2].ray.visible = on;
+  scheduleFit();
+}
+for (const el of [skinSel, cutSel, ballSel, document.getElementById('cut'), document.getElementById('showaim'), ...partInputs]) el.addEventListener('change', () => { looks(); store(); });
+for (const b of document.querySelectorAll('[data-cam]')) b.onclick = () => view(b.dataset.cam);
+
+// ---- keeping the settings ------------------------------------------------------
+const viewSettings = () => ({ skin: skinSel.value, cutParts: cutSel.value, balls: ballSel.value, cut: document.getElementById('cut').checked, showAim: document.getElementById('showaim').checked, removed: [...cutSet] });
+function applyView(v) {
+  if (!v) return;
+  skinSel.value = v.skin ?? skinSel.value; cutSel.value = v.cutParts ?? cutSel.value; ballSel.value = v.balls ?? ballSel.value;
+  document.getElementById('cut').checked = !!v.cut; document.getElementById('showaim').checked = v.showAim ?? true;
+  if (Array.isArray(v.removed)) for (const i of partInputs) i.checked = v.removed.includes(i.dataset.part);
+}
+for (const i of partInputs) i.checked = cutSet.has(i.dataset.part);
+let dirty = false;
+function store() {
+  dirty = true;
+  try { localStorage.setItem(STORE, JSON.stringify({ params: P, view: viewSettings(), savedAt: Number(JSON.parse(localStorage.getItem(STORE) || '{}').savedAt) || 0, changed: Date.now() })); } catch { /* fine */ }
+}
+try { applyView(JSON.parse(localStorage.getItem(STORE) || '{}').view); } catch { /* defaults */ }
+
+// Save for Claude: on the claude.ai copy of this page, the settings and the
+// fit go to the page's database (eyes/setup), where Claude can read them.
+const saveBtn = document.getElementById('save'), saveNote = document.getElementById('save-note');
+const clock = (t) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+let db = null, saving = false;
+async function saveForClaude(auto) {
+  if (!db || saving) return;
+  saving = true; saveBtn.disabled = true; saveNote.textContent = auto ? 'Autosaving…' : 'Saving…';
+  const was = dirty; dirty = false;
+  try {
+    measure();
+    const savedAt = Date.now();
+    await db.doc(DOC).set({
+      params: P, fit: lastFit, view: viewSettings(), savedAt,
+      units: 'L: the eyeball in place of the part Eyeball Left, R: Eyeball Right. x, y, z: its centre in mm in head coordinates (y up, z forward); size: its radius in mm; iris: degrees from the front of the ball; yaw: degrees outwards (away from her middle), pitch: degrees up, at rest; gazeX/gazeY: the test look, degrees',
+    });
+    try { const s = JSON.parse(localStorage.getItem(STORE) || '{}'); s.savedAt = savedAt; localStorage.setItem(STORE, JSON.stringify(s)); } catch { /* fine */ }
+    saveNote.textContent = `${auto ? 'Autosaved' : 'Saved'} ${clock(savedAt)}. Claude can read it now.`;
+  } catch (e) { dirty = dirty || was; saveNote.textContent = `Not saved: ${e?.message ?? e}`; }
+  saving = false; saveBtn.disabled = false;
+}
+saveBtn.onclick = () => saveForClaude(false);
+setInterval(() => { if (db && dirty && !saving && !anim) saveForClaude(true); }, 120_000);
+if (!window.claude?.use) {
+  saveNote.textContent = 'To save the setup where Claude can read it, use the claude.ai copy of this page. Settings are kept in this browser.';
+} else {
+  window.claude.use('db').then(async (d) => {
+    if (!d) return;
+    db = d; saveBtn.hidden = false;
+    try {
+      const snap = await db.doc(DOC).get();
+      const local = JSON.parse(localStorage.getItem(STORE) || 'null');
+      if (!snap.exists) { dirty = !!local; saveNote.textContent = dirty ? 'Not saved for Claude yet: autosave runs every 2 minutes.' : 'Nothing saved for Claude yet.'; return; }
+      const v = snap.data();
+      if (local && local.changed && local.savedAt !== v.savedAt) {
+        dirty = true; saveNote.textContent = `Last saved ${clock(v.savedAt)}. This browser has newer settings, saved within 2 minutes.`; return;
+      }
+      P = { ...DEFAULTS, ...v.params };
+      applyView(v.view);
+      try { localStorage.setItem(STORE, JSON.stringify({ params: P, view: viewSettings(), savedAt: v.savedAt })); } catch { /* fine */ }
+      dirty = false; looks(); refresh();
+      saveNote.textContent = `Showing what was saved ${clock(v.savedAt)}.`;
+    } catch { saveNote.textContent = 'Could not read what was saved.'; }
+  }).catch(() => {});
+}
+
+looks();
+refresh();
+measure();
+status.textContent = 'Drag to turn, scroll to zoom, right-drag to move.';
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+window.eyesPage = { P: () => P, update, measure: () => (measure(), lastFit), view, refresh, fitPainted, set: (o) => { Object.assign(P, o); refresh(); } };
