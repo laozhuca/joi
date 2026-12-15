@@ -21,11 +21,19 @@ from scipy.spatial import cKDTree
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
 MODELS = os.path.join(ROOT, 'public', 'models')
+# Which head: her head (default) or, with JOI_HEAD=front2, the frontal,
+# symmetrical Meshy model with the parts painted for it in the segments
+# playground and its own teeth setup.
+HEAD = os.environ.get('JOI_HEAD', '')
+FILES = {
+  '': dict(head='joi-head.glb', segments='segments.json', labels='segments.bin', setup=None, out=''),
+  'front2': dict(head='front2-head.glb', segments='front2-teeth-segments.json', labels='front2-teeth-segments.bin', setup='teeth-setup-front2.json', out='-front2'),
+}[HEAD]
 
 
 def load_head():
   import trimesh
-  s = trimesh.load(os.path.join(MODELS, 'joi-head.glb'), process=False)
+  s = trimesh.load(os.path.join(MODELS, FILES['head']), process=False)
   g = list(s.geometry.values())[0]
   return np.asarray(g.vertices, float), np.asarray(g.faces)
 
@@ -36,8 +44,8 @@ class Rules:
     self.V, self.F = V, F
     n = len(V)
     self.rules = json.load(open(os.path.join(MODELS, 'morph-rules.json')))
-    self.names = [s['name'] for s in json.load(open(os.path.join(MODELS, 'segments.json')))['segments']]
-    self.tri = np.frombuffer(open(os.path.join(MODELS, 'segments.bin'), 'rb').read(), np.uint8).astype(int)
+    self.names = [s['name'] for s in json.load(open(os.path.join(MODELS, FILES['segments'])))['segments']]
+    self.tri = np.frombuffer(open(os.path.join(MODELS, FILES['labels']), 'rb').read(), np.uint8).astype(int)
     assert len(self.tri) == len(F), 'segments.bin does not match the head'
     missing = [p for p in self.names if p not in self.rules['parts']]
     assert not missing, 'parts without rules: %s' % missing
@@ -238,8 +246,8 @@ class Rules:
     which side of the mouth's slit they are on (seen from the hinge); the
     rest (face, neck) are left free, and the weights are spread over them by
     the same Gaussian fit, widest first."""
-    t = self.rules['teeth']; S = json.load(open(os.path.join(MODELS, t['setup'])))
-    h = np.array([0.003, S['hinge']['y'] / 1000, S['hinge']['z'] / 1000])
+    t = self.rules['teeth']; S = json.load(open(os.path.join(MODELS, FILES['setup'] or t['setup'])))
+    h = np.array([S.get('centreX', 3) / 1000, S['hinge']['y'] / 1000, S['hinge']['z'] / 1000])
     j = self.rules['jaw']; nm = self.names
     tgt = np.zeros(len(self.V)); conf = np.zeros(len(self.V))
     for p in j['moves']: tgt[self.vpart == nm.index(p)] = 1; conf[self.vpart == nm.index(p)] = 1

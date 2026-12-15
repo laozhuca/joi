@@ -12,6 +12,20 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
+// Two heads: her head (open), and the frontal, symmetrical Meshy model
+// (front2: its parts as painted in the segments playground, its teeth setup
+// from the teeth page, its shapes in models/talk-front2.bin).
+const MODEL_STORE = 'joi-talk-model';
+let MODEL = 'open';
+try { if (localStorage.getItem(MODEL_STORE) === 'front2') MODEL = 'front2'; } catch { /* fine */ }
+{
+  const sel = document.getElementById('model');
+  sel.value = MODEL;
+  sel.onchange = () => { try { localStorage.setItem(MODEL_STORE, sel.value); } catch { /* fine */ } location.reload(); };
+}
+const FRONT = MODEL === 'front2';
+const URLS = FRONT ? ((window.JOI_TALK_MODELS ?? {}).front2 ?? {}) : {};
+const CX = FRONT ? 0 : 0.003;   // her middle: her head sits 3 mm off x = 0
 const UNIT = 0.04;            // metres per denture model unit at size 100 %
 const bits = (b64) => { const b = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)); return (i) => (b[i >> 3] >> (i & 7)) & 1; };
 // Which of the denture's triangles are the lower row (see teeth.js).
@@ -60,17 +74,17 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 const VIEWS = {
-  front: [[0.003, 0.45, 0.62], [0.003, 0.44, 0.09]],
-  mouth: [[0.003, 0.445, 0.33], [0.003, 0.435, 0.1]],
-  side: [[0.52, 0.46, 0.08], [0.003, 0.45, 0.07]],
-  three: [[0.3, 0.47, 0.5], [0.003, 0.44, 0.09]],
+  front: [[CX, 0.45, 0.62], [CX, 0.44, 0.09]],
+  mouth: [[CX, 0.445, 0.33], [CX, 0.435, 0.1]],
+  side: [[0.52, 0.46, 0.08], [CX, 0.45, 0.07]],
+  three: [[0.3, 0.47, 0.5], [CX, 0.44, 0.09]],
 };
 function view(name) {
   const [from, at] = VIEWS[name];
   camera.position.set(...from); controls.target.set(...at); controls.update();
 }
 view('front');
-const cutPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0.003);
+const cutPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), CX);
 const clipping = [];
 
 // ---- load ------------------------------------------------------------------
@@ -79,12 +93,14 @@ const firstMesh = (g) => { let m; g.scene.traverse((o) => { if (o.isMesh && !m) 
 const bytes = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.arrayBuffer(); });
 const b64 = (url) => fetch(url).then((r) => r.text()).then((t) => Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)));
 const [headSrc, teethSrc, talkBuf, labels, segInfo, setup] = await Promise.all([
-  loader.loadAsync(window.JOI_HEAD_URL ?? './models/joi-head.glb').then(firstMesh),
+  loader.loadAsync(FRONT ? (URLS.head ?? './models/front2-head.glb') : (window.JOI_HEAD_URL ?? './models/joi-head.glb')).then(firstMesh),
   loader.loadAsync(window.JOI_TEETH_URL ?? './models/parts/teeth.glb').then(firstMesh),
-  window.JOI_TALK_B64_URL ? b64(window.JOI_TALK_B64_URL).then((u) => u.buffer) : bytes('./models/talk.bin'),
-  window.JOI_LABELS_B64_URL ? b64(window.JOI_LABELS_B64_URL) : bytes('./models/segments.bin').then((b) => new Uint8Array(b)),
-  fetch(window.JOI_SEGMENTS_URL ?? './models/segments.json').then((r) => r.json()),
-  fetch(window.JOI_TEETH_SETUP_URL ?? './models/teeth-setup.json').then((r) => (r.ok ? r.json() : SETUP)).catch(() => SETUP),
+  FRONT ? (URLS.talk ? b64(URLS.talk).then((u) => u.buffer) : bytes('./models/talk-front2.bin'))
+    : window.JOI_TALK_B64_URL ? b64(window.JOI_TALK_B64_URL).then((u) => u.buffer) : bytes('./models/talk.bin'),
+  FRONT ? (URLS.labels ? b64(URLS.labels) : bytes('./models/front2-teeth-segments.bin').then((b) => new Uint8Array(b)))
+    : window.JOI_LABELS_B64_URL ? b64(window.JOI_LABELS_B64_URL) : bytes('./models/segments.bin').then((b) => new Uint8Array(b)),
+  fetch(FRONT ? (URLS.segments ?? './models/front2-teeth-segments.json') : (window.JOI_SEGMENTS_URL ?? './models/segments.json')).then((r) => r.json()),
+  fetch(FRONT ? (URLS.setup ?? './models/teeth-setup-front2.json') : (window.JOI_TEETH_SETUP_URL ?? './models/teeth-setup.json')).then((r) => (r.ok ? r.json() : SETUP)).catch(() => SETUP),
 ]);
 
 // The head, without its own teeth (rule: they are replaced by the denture).
@@ -102,9 +118,10 @@ skinMat.side = THREE.DoubleSide;
 // retexture of the head in its closed pose, from the nano banana picture;
 // alpha marks the mouth region), faded in as the lips close.
 const closedMix = { value: 0 }, meshyOnly = { value: 0 };
-const closedTex = await new THREE.TextureLoader().loadAsync(window.JOI_CLOSED_TEX_URL ?? './models/closed-texture.webp').catch(() => null);
+const closedTex = FRONT ? null : await new THREE.TextureLoader().loadAsync(window.JOI_CLOSED_TEX_URL ?? './models/closed-texture.webp').catch(() => null);
 // Meshy's retexture as it came, the whole head (models/closed-meshy-texture.webp)
-const meshyTex = await new THREE.TextureLoader().loadAsync(window.JOI_MESHY_TEX_URL ?? './models/closed-meshy-texture.webp').catch(() => null);
+const meshyTex = FRONT ? null : await new THREE.TextureLoader().loadAsync(window.JOI_MESHY_TEX_URL ?? './models/closed-meshy-texture.webp').catch(() => null);
+if (FRONT) for (const o of document.querySelectorAll('#colours option')) if (o.value !== 'own') o.disabled = true;
 if (meshyTex) { meshyTex.colorSpace = THREE.SRGBColorSpace; meshyTex.flipY = false; meshyTex.anisotropy = 4; }
 if (closedTex) {
   closedTex.colorSpace = THREE.SRGBColorSpace;

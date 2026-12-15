@@ -11,7 +11,7 @@
 import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, trimesh
 from scipy.spatial import cKDTree
-from morph_rules import Rules
+from morph_rules import Rules, FILES
 R=Rules(); V=R.V; nm=R.names
 HERE=os.path.join(os.path.dirname(os.path.abspath(__file__)),'targets')
 NAME=sys.argv[1] if len(sys.argv)>1 else 'closed'   # targets/<NAME>-meshy.glb
@@ -49,6 +49,6 @@ for it in range(60):
   # move target onto src instead: inverse
   Tc=((Tc-tt)@Rm)/s_; tree=cKDTree(Tc)
 d,_=tree.query(V[rigid]); print('rigid parts after ICP: median %.2f mm, 90%% %.2f mm'%(np.median(d)*1000,np.percentile(d,90)*1000))
-np.savez_compressed(os.path.join(HERE,NAME+'-meshy-aligned.npz'), V=Tc.astype(np.float32), F=TF.astype(np.int32))
+np.savez_compressed(os.path.join(HERE,NAME+FILES['out']+'-meshy-aligned.npz'), V=Tc.astype(np.float32), F=TF.astype(np.int32))
 for p in ('Upper lip','Lower lip','Chin','Mouth','Face'):
   vs=R.vpart==nm.index(p); d,_=tree.query(V[vs]); print('%-10s gap to target: median %.1f mm, 90%% %.1f'%(p,np.median(d)*1000,np.percentile(d,90)*1000))

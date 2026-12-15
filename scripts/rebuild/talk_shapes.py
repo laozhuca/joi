@@ -29,7 +29,7 @@
 import json, os, struct, sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from morph_rules import Rules, MODELS
+from morph_rules import Rules, MODELS, FILES
 
 R = Rules()
 V, F, nm = R.V, R.F, R.names
@@ -128,8 +128,11 @@ for rnd in range(4):
 # face round the mouth, the lips, mouth skin and chin land on it by the rules
 # (lips on lips, wet insides on their insides or lips, or nowhere), the skull
 # stays, and the move is one more Gaussian fit on top of the lips' seam.
-TARGET = os.environ.get('JOI_CLOSED_TARGET', 'shut')       # targets/<TARGET>-meshy-aligned.npz
-tgt = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'targets', TARGET + '-meshy-aligned.npz')
+# (the frontal model, JOI_HEAD=front2, has none: her head's shut target is a
+# different face, and morphing onto it rolled the upper lip's inside out;
+# its lips just meet on their seam)
+TARGET = os.environ.get('JOI_CLOSED_TARGET', 'none' if FILES['out'] else 'shut')       # targets/<TARGET>-meshy-aligned.npz
+tgt = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'targets', TARGET + FILES['out'] + '-meshy-aligned.npz')
 if os.path.exists(tgt):
   from scipy.spatial import cKDTree
   z = np.load(tgt); TV, TF = z['V'].astype(float), z['F']
@@ -274,6 +277,6 @@ for k in names:
 for k in names:
   dn = normals(V + shapes[k]) - N0
   out.append(np.clip(np.round(dn[idx] * 127), -127, 127).astype(np.int8).tobytes())
-path = os.path.join(MODELS, 'talk.bin')
+path = os.path.join(MODELS, 'talk%s.bin' % FILES['out'])
 open(path, 'wb').write(b''.join(out))
 print('wrote %s: %d moving vertices, %d bytes' % (path, len(idx), os.path.getsize(path)))
