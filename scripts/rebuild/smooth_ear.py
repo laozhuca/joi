@@ -6,7 +6,8 @@
 # weights are relaxed over the surface (neighbours' mean, welded by position;
 # the parts that stay with the skull, like the ears, keep theirs),
 # blended in by a smooth falloff to nothing at the ball's edge; the shapes,
-# normals and every other vertex stay as they are. New moving vertices (weight
+# normals and every other vertex stay as they are, except that the
+# lips-together shape is relaxed on the sides of the jaw too (see below). New moving vertices (weight
 # was 0) are added with no shape.
 #
 # Usage: JOI_HEAD=front2 python3 scripts/rebuild/smooth_ear.py   (or no JOI_HEAD: her head)
@@ -49,12 +50,51 @@ w = np.where(a > 0, np.clip(ww[wv], 0, 1), w0)
 ch = np.abs(w - w0) > 1e-4
 import collections
 print('%s: %d vertices changed (all within %d mm of the points below the lobes), largest change %.2f; %s' % (os.path.basename(path), ch.sum(), RADIUS * 1000, np.abs(w - w0).max(), dict(collections.Counter(nm[p_] for p_ in R.vpart[ch]))))
-# write: old moving vertices keep their shapes; new ones get none
-new = np.setdiff1d(np.nonzero(w > 0)[0], idx)
+# The lips-together shape (morphed onto the closed-mouth model) also moves
+# the sides of the jaw a few mm, and stopped short where the chin meets the
+# neck and the ear: lumps under the ears with the lips together. On the sides
+# (more than SIDE from the middle, below the lobes) it is relaxed over the
+# surface like the weights: kept where the side region meets the face in
+# front, nothing on the ears and skull, smooth in between.
+SIDE = 0.055
+k = H['shapes'].index('lipsMeet')
+Dk = np.zeros((len(V), 3)); Dk[idx] = S[k] * H['unit']
+lobe_y = max(cc[1] for cc in centres) + DROP
+side = (np.abs(V[:, 0] - mx) > SIDE) & (V[:, 1] < lobe_y) & ~np.isin(R.vpart, [nm.index(p_) for p_ in R.rules['jaw']['still'] if p_ in nm])
+fixed0 = np.isin(R.vpart, [nm.index(p_) for p_ in R.rules['jaw']['still'] if p_ in nm])
+sw = np.zeros(nW, bool); np.logical_or.at(sw, wv, side)
+z0 = np.zeros(nW, bool); np.logical_or.at(z0, wv, fixed0)
+DW = np.zeros((nW, 3)); DW[wv] = Dk; DW[z0 & sw] = 0
+free = sw & ~z0
+for _ in range(400):
+  s3 = np.zeros((nW, 3)); np.add.at(s3, E[:, 0], DW[E[:, 1]]); np.add.at(s3, E[:, 1], DW[E[:, 0]])
+  DW = np.where(free[:, None], s3 / np.maximum(deg, 1)[:, None], DW)
+Dn = np.where(side[:, None], DW[wv], Dk)
+chg = np.linalg.norm(Dn - Dk, axis=1)
+print('  lips-together shape relaxed on the sides: %d vertices, largest change %.1f mm' % ((chg > 1e-5).sum(), chg.max() * 1000))
+newL = np.setdiff1d(np.nonzero(np.linalg.norm(Dn, axis=1) > H['unit'])[0], idx)
+if len(newL): print('  (%d side vertices now move a little that did not)' % len(newL))
+# write: old moving vertices keep their shapes; new ones get none (but the
+# relaxed lips-together shape)
+new = np.union1d(np.setdiff1d(np.nonzero(w > 0)[0], idx), newL)
 order = np.r_[idx, new].astype(np.uint32); n2 = len(order)
 H['count'] = int(n2); head = json.dumps(H).encode(); head += b' ' * ((-len(head)) % 4)
 out = [struct.pack('<I', len(head)), head, order.tobytes(), np.round(w[order] * 65535).astype(np.uint16).tobytes()]
-for s_ in S: out.append(np.r_[s_, np.zeros((len(new), 3), np.int16)].astype(np.int16).tobytes())
-for n_ in N: out.append(np.r_[n_, np.zeros((len(new), 3), np.int8)].astype(np.int8).tobytes())
+for kk, s_ in enumerate(S):
+  if kk == k: out.append(np.clip(np.round(Dn[order] / H['unit']), -32767, 32767).astype(np.int16).tobytes())
+  else: out.append(np.r_[s_, np.zeros((len(new), 3), np.int16)].astype(np.int16).tobytes())
+# the lips-together normals: from the relaxed shape, on the closed pose's own surface
+# (as talk_shapes.py makes them; only where the shape changed, and round it)
+def normals(P):
+  fn = np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]])
+  acc = np.zeros((R.weld.max() + 1, 3))
+  for q in range(3): np.add.at(acc, R.weld[F[:, q]], fn)
+  Nn = acc[R.weld]; return Nn / np.maximum(np.linalg.norm(Nn, axis=1, keepdims=True), 1e-12)
+Nk = np.zeros((len(V), 3)); Nk[idx] = N[k] / 127
+near = np.zeros(len(V), bool); near[np.unique(F[np.any(chg[F] > 1e-5, 1)])] = True
+Nk[near] = (normals(V + Dn) - normals(V))[near]
+for kk, n_ in enumerate(N):
+  if kk == k: out.append(np.clip(np.round(Nk[order] * 127), -127, 127).astype(np.int8).tobytes())
+  else: out.append(np.r_[n_, np.zeros((len(new), 3), np.int8)].astype(np.int8).tobytes())
 open(path, 'wb').write(b''.join(out))
 print('wrote %s: %d moving vertices (%d new)' % (path, n2, len(new)))
