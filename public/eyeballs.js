@@ -35,13 +35,13 @@ const CX = FRONT ? 0 : 3;   // mm
 const DEFAULTS = FRONT ? {
   // a sphere fitted to the frontal model's painted eyeballs (both sides, mirrored)
   link: true, gazeX: 0, gazeY: 0,
-  edgePink: 90, edgeLight: 85, pinkFrom: 30, pinkTo: 58, irisLight: 170, irisSat: 100, irisHue: 0,
+  edgePink: 90, edgeLight: 85, pinkFrom: 30, pinkTo: 58, irisLight: 170, irisSat: 100, irisHue: 0, ringDark: 80, ringAt: 26.5, ringWidth: 3,
   Lx: -52.8, Ly: 546.6, Lz: 108.7, Lsize: 28.4, Liris: 16, Lyaw: 0, Lpitch: 0,
   Rx: 52.8, Ry: 546.6, Rz: 108.7, Rsize: 28.4, Riris: 16, Ryaw: 0, Rpitch: 0,
 } : {
   // a sphere fitted to each of her head's painted eyeballs (she is not quite
   // symmetrical, so the two are not linked)
-  link: false, gazeX: 0, gazeY: 0, edgePink: 90, edgeLight: 85, pinkFrom: 30, pinkTo: 58, irisLight: 170, irisSat: 100, irisHue: 0,
+  link: false, gazeX: 0, gazeY: 0, edgePink: 90, edgeLight: 85, pinkFrom: 30, pinkTo: 58, irisLight: 170, irisSat: 100, irisHue: 0, ringDark: 80, ringAt: 26.5, ringWidth: 3,
   Lx: -52.7, Ly: 547.8, Lz: 108.8, Lsize: 28.7, Liris: 16.3, Lyaw: 0, Lpitch: 0,
   Rx: 54.3, Ry: 548.6, Rz: 99.7, Rsize: 29.5, Riris: 16.2, Ryaw: 0, Rpitch: 0,
 };
@@ -202,6 +202,7 @@ function eyeballGeometry(irisDeg) {
   // from the front), as real eyes are.
   const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
   const hue = WHITE ? WHITE.ratio.map((r) => r / lum(WHITE.ratio)) : [1, 1, 1];
+  const degs = new Float32Array(p.count);
   const a0 = Math.max(MODEL_IRIS, P.pinkFrom ?? 30), a1 = Math.max(a0 + 1, P.pinkTo ?? 58);
   for (let k = 0; k < p.count; k++) {
     const x = p.getX(k), y = p.getY(k), z = p.getZ(k), l = Math.hypot(x, y, z) || 1;
@@ -209,10 +210,12 @@ function eyeballGeometry(irisDeg) {
     const th2 = th * (k0 + (1 - k0) * smooth(Math.max(irisDeg, MODEL_IRIS) * 0.95, 70, deg)), ph = Math.atan2(y, x), r = l / rMax;
     p.setXYZ(k, r * Math.sin(th2) * Math.cos(ph), r * Math.sin(th2) * Math.sin(ph), r * Math.cos(th2));
     // none on the iris (the model's own is within ~27 degrees), rising outwards
+    degs[k] = deg;
     const w = smooth(a0, a1, deg);
     for (let c = 0; c < 3; c++) col[3 * k + c] = (1 + (hue[c] - 1) * t * w) * (1 + (light - 1) * w);
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('aDeg', new THREE.BufferAttribute(degs, 1));
   g.computeVertexNormals();
   return g;
 }
@@ -257,6 +260,17 @@ if (IRIS) { IRIS.apply(); eyeMat.map = IRIS.tex; } else if (irisTex) eyeMat.map 
 let irisTimer = 0;
 const recolourIris = () => { clearTimeout(irisTimer); irisTimer = setTimeout(() => IRIS?.apply(), 60); };
 eyeMat.vertexColors = true; eyeMat.needsUpdate = true;
+// The dark ring round the iris (limbal ring), drawn per pixel by the angle
+// from the front of the model's ball (its own iris ends at about 27 degrees):
+// ringDark (%), ringAt (degrees), ringWidth (degrees; it fades softer inwards).
+const ringU = { value: new THREE.Vector3(0.8, 26.5, 3) };
+eyeMat.onBeforeCompile = (sh) => {
+  sh.uniforms.uRing = ringU;
+  sh.vertexShader = 'attribute float aDeg;\nvarying float vDeg;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvDeg = aDeg;');
+  sh.fragmentShader = 'varying float vDeg;\nuniform vec3 uRing;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+  { float e = vDeg - uRing.y; float wd = e < 0.0 ? uRing.z : uRing.z * 0.45;
+    diffuseColor.rgb *= 1.0 - uRing.x * exp(-(e * e) / (wd * wd)); }`);
+};
 const tintMat = new THREE.MeshStandardMaterial({ color: '#4aa8ff', roughness: 0.4 });
 const eyes = {};
 for (const s of ['L', 'R']) {
@@ -272,6 +286,7 @@ for (const s of ['L', 'R']) {
 
 function update() {
   recolourIris();
+  ringU.value.set((P.ringDark ?? 80) / 100, P.ringAt ?? 26.5, Math.max(0.2, P.ringWidth ?? 3));
   for (const s of ['L', 'R']) {
     const { mesh } = eyes[s];
     const key = `${P[s + 'iris']}/${P.edgePink}/${P.edgeLight}/${P.pinkFrom}/${P.pinkTo}`;
@@ -401,10 +416,13 @@ const linkBox = linkRow.querySelector('input');
   const h = document.createElement('h2');
   h.innerHTML = '<span>Iris colour (both eyes)</span><button>Reset</button>';
   box.appendChild(h);
-  h.querySelector('button').onclick = () => { remember(); for (const n of ['irisLight', 'irisSat', 'irisHue']) P[n] = DEFAULTS[n]; commit(); refresh(); };
+  h.querySelector('button').onclick = () => { remember(); for (const n of ['irisLight', 'irisSat', 'irisHue', 'ringDark', 'ringAt', 'ringWidth']) P[n] = DEFAULTS[n]; commit(); refresh(); };
   slider('irisLight', 'Lightness', 50, 300, 1, '%', box);
   slider('irisSat', 'Saturation', 0, 200, 1, '%', box);
   slider('irisHue', 'Hue (− greener, + more violet)', -60, 60, 1, '°', box);
+  slider('ringDark', 'Dark ring round it', 0, 100, 1, '%', box);
+  slider('ringAt', 'Ring at', 18, 34, 0.1, '°', box);
+  slider('ringWidth', 'Ring width', 0.5, 8, 0.1, '°', box);
   if (!IRIS) { const n2 = document.createElement('div'); n2.className = 'hint'; n2.textContent = 'Could not read the iris texture to recolour it.'; box.appendChild(n2); }
 }
 linkBox.checked = !!P.link;
