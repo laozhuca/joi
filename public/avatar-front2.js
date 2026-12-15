@@ -21,7 +21,7 @@ const LOWER = bits('//////4IwMD/a/yPAQD//////2EAAABAAAD+/////////////wdgALz+ACAA
 const TIP_LOWER = new THREE.Vector3(0, -0.112, 0.694);   // the lower front teeth's biting edge, in denture units
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const MODEL_IRIS = 27;        // the eyeball model's own iris, degrees from its front
-const NECK = 0.43;            // below this the bust does not turn with the head (m)
+const NECK = 0.27;            // the neck bends from here up to 8 cm higher (under her chin); below, the shoulders stay (m)
 
 export class Avatar {
   constructor(canvas) {
@@ -351,7 +351,7 @@ export class Avatar {
       }
       this.headPose ||= new THREE.Vector3();
       this.headPose.lerp(new THREE.Vector3(nod, turn, tilt), 0.08);
-      const pv = new THREE.Vector3(0, NECK + 0.02, -0.02);
+      const pv = new THREE.Vector3(0, NECK + 0.06, -0.02);   // the top of her neck
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.headPose.x, this.headPose.y, this.headPose.z, 'YXZ'));
       this.uHead.value.makeTranslation(pv.x, pv.y, pv.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(q))
         .multiply(new THREE.Matrix4().makeTranslation(-pv.x, -pv.y, -pv.z));
