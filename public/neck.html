@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Joi: neck</title>
+  <meta name="claude:search" content="A 3D playground for adjusting the neck of a stylised talking head with cat ears and short white hair: sliders for neck length, how far forward the head sits, its tilt and the neck's thickness, shown on the full avatar with front, side and three-quarter views. Similar to a character proportion or posture tool." />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    html, body { margin: 0; height: 100%; color: #e8e6ef; font: 14px/1.4 system-ui, sans-serif;
+      background: radial-gradient(ellipse at 48% 54%, #797983 0%, #545561 51%, #33333f 100%); }
+    canvas { display: block; width: 100%; height: 100%; }
+    #panel { position: fixed; top: 12px; left: 12px; background: rgba(28, 28, 36, 0.92); border-radius: 10px; padding: 10px 14px; width: 290px; max-height: calc(100% - 44px); overflow: auto; }
+    #panel h1 { font-size: 15px; margin: 0 0 4px; }
+    .hint { color: #a09dac; font-size: 12px; margin: 2px 0 6px; }
+    .sl { display: grid; grid-template-columns: 92px 1fr 62px; align-items: center; gap: 6px; padding: 2px 0; font-size: 13px; }
+    .sl input[type=number] { width: 100%; box-sizing: border-box; background: #23232c; color: inherit; border: 1px solid #44444f; border-radius: 5px; padding: 1px 4px; font: inherit; font-size: 12px; }
+    input[type=range] { width: 100%; }
+    .row { display: flex; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
+    button { flex: 1; background: #34343f; color: inherit; border: 0; border-radius: 6px; padding: 5px 8px; cursor: pointer; font: inherit; font-size: 13px; }
+    button:hover { background: #44444f; }
+    button:disabled { opacity: 0.45; cursor: default; }
+    label { display: flex; align-items: center; gap: 8px; padding: 2px 0; cursor: pointer; user-select: none; font-size: 13px; }
+    #save { background: #2d6a4f; } #save:hover { background: #357a5b; }
+    #status { position: fixed; bottom: 12px; right: 12px; left: 330px; text-align: right; color: #c9c6d6; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="panel">
+    <h1>Neck</h1>
+    <div class="hint">Joi as on the site. Her head, and all on it, moves; the neck stretches between the shirt and the head.</div>
+    <div id="controls"></div>
+    <label><input type="checkbox" id="sway" /> Let her head move as on the site</label>
+    <div class="row"><button data-cam="front">Front</button><button data-cam="side">Side</button><button data-cam="three">¾</button><button data-cam="neck">Neck</button><button data-cam="site">As on the site</button></div>
+    <hr style="border:0;border-top:1px solid #3a3a46" />
+    <div class="row"><button id="undo" disabled>Undo</button><button id="reset">Reset</button></div>
+    <div class="row"><button id="save" hidden>Save for Claude</button></div>
+    <div class="hint" id="save-note"></div>
+  </div>
+  <div id="status">Loading…</div>
+  <script type="module" src="./neck.js"></script>
+</body>
+</html>

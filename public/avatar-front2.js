@@ -100,14 +100,21 @@ const STUDIO = `
     diffuseColor.rgb *= pow(shade, vec3(2.2)); }`;
 // A plain (unlit) copy of a model's material, lit by STUDIO if lit is true;
 // bend: the head's neck turn (uHead, aBend).
+// The neck (models/neck-setup-front2.json, the neck playground): length and
+// forward move the head and all on it (uHead), the neck stretching between
+// the shirt and the head by its turn weight (aBend); tilt tips the head about
+// the top of the neck; thick widens the neck (aNeck: 1 along its middle, none
+// where it meets the shirt or the head) about its centre line.
+const NECK_U = { value: new THREE.Vector4(1, 0, 0, 0) };   // thick, centre x, centre z
+const NECK_DEFAULTS = { length: 0, forward: 0, tilt: 0, thick: 100 };
 function studioMaterial(src, { lit = true, bend = null, extra = null } = {}) {
   const m = new THREE.MeshBasicMaterial({ map: src.map ?? null, color: src.color ?? 0xffffff, side: src.side, vertexColors: src.vertexColors, transparent: src.transparent, alphaTest: src.alphaTest });
   m.onBeforeCompile = (sh) => {
     let v = sh.vertexShader, f = sh.fragmentShader;
-    if (bend) { sh.uniforms.uHead = bend; v = 'uniform mat4 uHead;\nattribute float aBend;\n' + v; }
+    if (bend) { sh.uniforms.uHead = bend; sh.uniforms.uNeck = NECK_U; v = 'uniform mat4 uHead;\nuniform vec4 uNeck;\nattribute float aBend;\nattribute float aNeck;\n' + v; }
     if (lit) { v = 'varying vec3 vStudioN;\n' + v; f = 'varying vec3 vStudioN;\n' + f; }
     v = v.replace('#include <begin_vertex>', `#include <begin_vertex>
-  ${bend ? 'transformed = mix(transformed, (uHead * vec4(transformed, 1.0)).xyz, aBend);' : ''}
+  ${bend ? 'transformed.xz = uNeck.yz + (transformed.xz - uNeck.yz) * mix(1.0, uNeck.x, aNeck);\n  transformed = mix(transformed, (uHead * vec4(transformed, 1.0)).xyz, aBend);' : ''}
   ${lit ? `vStudioN = normalMatrix * ${bend ? 'mix(normal, mat3(uHead) * normal, aBend)' : 'normal'};` : ''}`);
     if (lit) f = f.replace('#include <map_fragment>', '#include <map_fragment>' + STUDIO);
     sh.vertexShader = v; sh.fragmentShader = f;
@@ -152,20 +159,25 @@ export class Avatar {
 
   async load(url = 'models/front2-head.glb?v=1', onProgress = () => {}) {
     const dir = url.replace(/front2-head\.glb.*$/, '');
+    // a page can give its own places for the files (window.JOI_FILES: name -> url;
+    // a .txt url holds a binary file as base64)
+    const FILES = window.JOI_FILES ?? {};
+    const at = (p) => FILES[p.replace(/\?.*$/, '')] ?? dir + p;
     const loader = new GLTFLoader();
     const first = (g) => { let m; g.scene.traverse((o) => { if (o.isMesh && !m) m = o; }); return m; };
-    const glb = (u) => loader.loadAsync(u).then(first);
-    const bytes = (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(`${u}: ${r.status}`); return r.arrayBuffer(); });
-    const json = (u) => fetch(u).then((r) => r.json());
-    const tex = (u) => new THREE.TextureLoader().loadAsync(u).then((t) => { t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return t; }).catch(() => null);
+    const glb = (u) => loader.loadAsync(at(u)).then(first);
+    const bytes = (u) => { const w = at(u); return fetch(w).then((r) => { if (!r.ok) throw new Error(`${w}: ${r.status}`); return /\.txt$/.test(w) ? r.text().then((t) => Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)).buffer) : r.arrayBuffer(); }); };
+    const json = (u) => fetch(at(u)).then((r) => r.json());
+    const tex = (u) => new THREE.TextureLoader().loadAsync(at(u)).then((t) => { t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return t; }).catch(() => null);
     const rest = Promise.all([
-      glb(`${dir}front2-hair.glb?v=2`), glb(`${dir}parts/teeth.glb?v=1`), glb(`${dir}parts/eyeball.glb?v=1`), tex(`${dir}parts/eyeball-color.jpg?v=1`),
-      bytes(`${dir}talk-front2.bin?v=2`), bytes(`${dir}front2-teeth-segments.bin?v=18`), json(`${dir}front2-teeth-segments.json?v=18`),
-      json(`${dir}teeth-setup-front2.json?v=2`), json(`${dir}eyes-setup-front2.json?v=3`), json(`${dir}hair-setup-front2.json?v=2`).catch(() => null),
-      glb(`${dir}parts/lashes-upper.glb?v=1`).catch(() => null),
+      glb('front2-hair.glb?v=2'), glb('parts/teeth.glb?v=1'), glb('parts/eyeball.glb?v=1'), tex('parts/eyeball-color.jpg?v=1'),
+      bytes('talk-front2.bin?v=2'), bytes('front2-teeth-segments.bin?v=18'), json('front2-teeth-segments.json?v=18'),
+      json('teeth-setup-front2.json?v=2'), json('eyes-setup-front2.json?v=3'), json('hair-setup-front2.json?v=2').catch(() => null),
+      glb('parts/lashes-upper.glb?v=1').catch(() => null), json('neck-setup-front2.json?v=1').catch(() => null),
     ]);
-    const head = await loader.loadAsync(url, (e) => e.total && onProgress(e.loaded / e.total)).then(first);
-    const [hair, teeth, eyeball, irisTex, talkBuf, labelsBuf, segInfo, teethSet, eyesSet, hairSet, lashes] = await rest;
+    const head = await loader.loadAsync(FILES['front2-head.glb'] ?? url, (e) => e.total && onProgress(e.loaded / e.total)).then(first);
+    const [hair, teeth, eyeball, irisTex, talkBuf, labelsBuf, segInfo, teethSet, eyesSet, hairSet, lashes, neckSet] = await rest;
+    this.neck = { ...NECK_DEFAULTS, ...(neckSet?.params ?? {}) };
     if (hairSet) placeHair(hair.geometry, hairSet.params);
     const labels = new Uint8Array(labelsBuf), names = segInfo.segments.map((s) => s.name);
     this.S = teethSet; this.E = eyesSet.params;
@@ -193,7 +205,13 @@ export class Avatar {
         else w[v] = inH[v] ? 1 : 0;
       }
       geo.setAttribute('aBend', new THREE.BufferAttribute(w, 1));
+      // the neck's middle, for its thickness, and its centre line
+      const wn = new Float32Array(n); let cx = 0, cz = 0, cn = 0;
+      for (let v = 0; v < n; v++) if (inN[v] && !inH[v] && !inS[v]) { wn[v] = Math.min(1, 6 * w[v] * (1 - w[v])); cx += P[3 * v]; cz += P[3 * v + 2]; cn++; }
+      geo.setAttribute('aNeck', new THREE.BufferAttribute(wn, 1));
+      this.neckCentre = [cn ? cx / cn : 0, cn ? cz / cn : 0];
     }
+    hair.geometry.setAttribute('aNeck', new THREE.BufferAttribute(new Float32Array(hair.geometry.attributes.position.count), 1));
     hair.geometry.setAttribute('aBend', new THREE.BufferAttribute(new Float32Array(hair.geometry.attributes.position.count).fill(1), 1));
     {
       const drop = new Set(['Teeth', 'Eyeball Left', 'Eyeball Right'].map((p) => names.indexOf(p)));
@@ -225,6 +243,7 @@ export class Avatar {
       this.blink = { start: -1, next: 1.5 };
     }
 
+    this.setNeck(this.neck);
     this.frame = () => {
       const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
       const cam = this.camera;
@@ -413,6 +432,12 @@ export class Avatar {
   }
 
   speak(keys, time) { this.lips = keys ? { keys, time } : null; }
+  // p: { length, forward (mm), tilt (degrees, + chin down), thick (%) }
+  setNeck(p) {
+    this.neck = { ...NECK_DEFAULTS, ...p };
+    NECK_U.value.set(this.neck.thick / 100, this.neckCentre?.[0] ?? 0, this.neckCentre?.[1] ?? 0, 0);
+  }
+
   hold(shape) { this.held = shape; }
   setLevel(v) { this.target = Math.max(0, Math.min(1, v)); }
   setMood(m) { this.mood = m; }
@@ -450,10 +475,12 @@ export class Avatar {
         else tilt += 0.07 * g.side * e;
       }
       this.headPose ||= new THREE.Vector3();
-      this.headPose.lerp(new THREE.Vector3(nod, turn, tilt), 0.08);
+      if (this.still) nod = turn = tilt = 0;
+      this.headPose.lerp(new THREE.Vector3(nod, turn, tilt), this.still ? 1 : 0.08);
       const pv = new THREE.Vector3(0, NECK + 0.06, -0.02);   // the top of her neck
-      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.headPose.x, this.headPose.y, this.headPose.z, 'YXZ'));
-      this.uHead.value.makeTranslation(pv.x, pv.y, pv.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(q))
+      const Nk = this.neck;
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.headPose.x + rad(Nk.tilt), this.headPose.y, this.headPose.z, 'YXZ'));
+      this.uHead.value.makeTranslation(pv.x, pv.y + Nk.length / 1000, pv.z + Nk.forward / 1000).multiply(new THREE.Matrix4().makeRotationFromQuaternion(q))
         .multiply(new THREE.Matrix4().makeTranslation(-pv.x, -pv.y, -pv.z));
       this.eyeGroup.matrix.copy(this.uHead.value); this.eyeGroup.matrixWorldNeedsUpdate = true;
 
