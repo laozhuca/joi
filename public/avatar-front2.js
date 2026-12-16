@@ -173,7 +173,7 @@ export class Avatar {
       glb('front2-hair.glb?v=2'), glb('parts/teeth.glb?v=1'), glb('parts/eyeball.glb?v=1'), tex('parts/eyeball-color.jpg?v=1'),
       bytes('talk-front2.bin?v=2'), bytes('front2-teeth-segments.bin?v=18'), json('front2-teeth-segments.json?v=18'),
       json('teeth-setup-front2.json?v=2'), json('eyes-setup-front2.json?v=3'), json('hair-setup-front2.json?v=2').catch(() => null),
-      glb('parts/lashes-upper.glb?v=1').catch(() => null), json('neck-setup-front2.json?v=1').catch(() => null),
+      glb('parts/lashes-upper.glb?v=1').catch(() => null), json('neck-setup-front2.json?v=2').catch(() => null),
     ]);
     const head = await loader.loadAsync(FILES['front2-head.glb'] ?? url, (e) => e.total && onProgress(e.loaded / e.total)).then(first);
     const [hair, teeth, eyeball, irisTex, talkBuf, labelsBuf, segInfo, teethSet, eyesSet, hairSet, lashes, neckSet] = await rest;

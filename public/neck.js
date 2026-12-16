@@ -2,7 +2,7 @@
 // sliders for her neck (models/neck-setup-front2.json): length and forward
 // (mm the head moves), tilt (degrees, + chin down) and thickness (%).
 import * as THREE from 'three';
-import { Avatar } from './avatar-front2.js?v=9';
+import { Avatar } from './avatar-front2.js?v=10';
 
 const STORE = 'joi-neck-setup-front2';
 const DOC = 'neck/setup-front2';
