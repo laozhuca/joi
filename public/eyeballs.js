@@ -37,7 +37,13 @@ const CX = FRONT ? 0 : 3;   // mm
 // the upper lids go with the look up and down, %), blinkMs (one blink's
 // length), every (seconds between blinks, 0: none), clear (mm the lid is kept
 // off the ball).
-const LID_DEFAULTS = { lidClose: 0, lidHeight: 26, lidReach: 112, lidFollow: 40, blinkMs: 220, blinkEvery: 4, lidClear: 1 };
+// Lashes (models/parts/lashes-upper.glb, the upper row of the lash model):
+// along the lid's edge from lashFrom to lashTo (0 inner corner .. 1 outer),
+// lashSize (%), lashCurl (degrees, + forward), lashShut (degrees they turn
+// forward as the lid shuts), lashLift (mm off the lid edge), lashTone
+// (lightness, %), lashOn.
+const LASH_DEFAULTS = { lashOn: true, lashFrom: 0.02, lashTo: 1, lashSize: 70, lashCurl: 0, lashShut: 70, lashLift: 0.3, lashTone: 12 };
+const LID_DEFAULTS = { ...LASH_DEFAULTS, lidClose: 0, lidHeight: 26, lidReach: 112, lidFollow: 40, blinkMs: 220, blinkEvery: 4, lidClear: 1 };
 const DEFAULTS = FRONT ? {
   // a sphere fitted to the frontal model's painted eyeballs (both sides, mirrored)
   link: true, gazeX: 0, gazeY: 0, ...LID_DEFAULTS,
@@ -110,12 +116,13 @@ const loader = new GLTFLoader();
 const firstMesh = (g) => { let m; g.scene.traverse((o) => { if (o.isMesh && !m) m = o; }); return m; };
 const b64 = (url) => fetch(url).then((r) => r.text()).then((t) => Uint8Array.from(atob(t.trim()), (c) => c.charCodeAt(0)));
 const bytes = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.arrayBuffer(); }).then((b) => new Uint8Array(b));
-const [headSrc, eyeSrc, irisTex, labels, segInfo] = await Promise.all([
+const [headSrc, eyeSrc, irisTex, labels, segInfo, lashSrc] = await Promise.all([
   loader.loadAsync(URLS.head ?? (FRONT ? './models/front2-head.glb' : './models/joi-head.glb')).then(firstMesh),
   loader.loadAsync(CFG.eyeball ?? './models/parts/eyeball.glb').then(firstMesh),
   new THREE.TextureLoader().loadAsync(CFG.iris ?? './models/parts/eyeball-color.jpg').then((t) => { t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; return t; }).catch(() => null),
   URLS.labels ? b64(URLS.labels) : bytes(FRONT ? './models/front2-teeth-segments.bin' : './models/segments.bin'),
   fetch(URLS.segments ?? (FRONT ? './models/front2-teeth-segments.json' : './models/segments.json')).then((r) => r.json()),
+  loader.loadAsync(CFG.lashes ?? './models/parts/lashes-upper.glb').then(firstMesh).catch(() => null),
 ]);
 const names = segInfo.segments.map((s) => s.name);
 const geo = headSrc.geometry;
@@ -185,7 +192,19 @@ for (const s of ['L', 'R']) {
     if (seen[iBall][v] && !names.some((_, i) => i !== iBall && seen[i][v])) continue;
     near.push(v);
   }
-  LIDS[s] = { ball, near, x0, x1, key: '', theta: new Float32Array(near.length), w: new Float32Array(near.length) };
+  // the lid's edge: places shared by the lid and the painted eyeball, in 2.5 mm
+  // slices across, from the inner corner out
+  const keyOf = (v) => `${Math.round(basePos[3 * v] * 1e5)},${Math.round(basePos[3 * v + 1] * 1e5)},${Math.round(basePos[3 * v + 2] * 1e5)}`;
+  const iLid = names.indexOf('Eyelid ' + side), lidK = new Set(), ballK = new Set(ball.map(keyOf));
+  for (const v of near) if (seen[iLid][v]) lidK.add(keyOf(v));
+  const slices = new Map(), taken = new Set();
+  for (const v of near) {
+    const k = keyOf(v); if (taken.has(k) || !lidK.has(k) || !ballK.has(k)) continue; taken.add(k);
+    const b = Math.round(basePos[3 * v] / 0.0025); (slices.get(b) ?? slices.set(b, []).get(b)).push(v);
+  }
+  const inward = s === 'L' ? -1 : 1;   // inner corner: towards her middle
+  const edge = [...slices.entries()].sort((a, b) => (a[0] - b[0]) * inward).map((e) => e[1]);
+  LIDS[s] = { ball, near, x0, x1, edge, key: '', theta: new Float32Array(near.length), w: new Float32Array(near.length) };
 }
 // a function of x from points (x, value): 3 mm bins averaged and smoothed, joined by straight lines, ends held
 function profile(pts) {
@@ -219,6 +238,68 @@ function lidProfile(s) {
     L.w[k] = smooth(mid - rad(2), mid + rad(2), a) * (1 - smooth(0, H, a - t));
   });
 }
+// The lash row: per vertex how far along (t, 0 inner .. 1 outer: the model's
+// x from -0.95 to +0.96) and its offset from the row's roots (up, forward).
+const LASH = (() => {
+  if (!lashSrc) return null;
+  const g = lashSrc.geometry, p = g.attributes.position, B = 48;
+  let x0 = Infinity, x1 = -Infinity;
+  for (let k = 0; k < p.count; k++) { x0 = Math.min(x0, p.getX(k)); x1 = Math.max(x1, p.getX(k)); }
+  const rootY = new Float32Array(B).fill(Infinity), rootZ = new Float32Array(B);
+  const bin = (x) => Math.min(B - 1, Math.floor((x - x0) / (x1 - x0) * B));
+  for (let k = 0; k < p.count; k++) { const b = bin(p.getX(k)); if (p.getY(k) < rootY[b]) { rootY[b] = p.getY(k); rootZ[b] = p.getZ(k); } }
+  for (let b = 0; b < B; b++) if (!isFinite(rootY[b])) { rootY[b] = rootY[b - 1] ?? 0; rootZ[b] = rootZ[b - 1] ?? 0; }
+  const at = (arr, x) => { const f = Math.min(Math.max((x - x0) / (x1 - x0) * B - 0.5, 0), B - 1.001), i = Math.floor(f); return arr[i] + (arr[i + 1] - arr[i]) * (f - i); };
+  const t = new Float32Array(p.count), up = new Float32Array(p.count), fwd = new Float32Array(p.count);
+  for (let k = 0; k < p.count; k++) { const x = p.getX(k); t[k] = (x - x0) / (x1 - x0); up[k] = p.getY(k) - at(rootY, x); fwd[k] = p.getZ(k) - at(rootZ, x); }
+  return { g, t, up, fwd, width: x1 - x0 };
+})();
+const lashMat = new THREE.MeshStandardMaterial({ color: '#1e1719', roughness: 0.65, metalness: 0, side: THREE.DoubleSide });
+for (const s of Object.keys(LIDS)) {
+  if (!LASH || LIDS[s].edge.length < 3) continue;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(LASH.g.attributes.position.count * 3), 3));
+  g.setIndex(LASH.g.index);
+  const m = new THREE.Mesh(g, lashMat); m.frustumCulled = false; m.renderOrder = 3;
+  scene.add(m); LIDS[s].lash = m;
+}
+// Lay the row along the lid's edge as it is now (close: 0 open .. 1 shut).
+function placeLashes(s, close) {
+  const L = LIDS[s], m = L.lash; if (!m) return;
+  m.visible = !!P.lashOn && (P.lashSize ?? 70) > 0; if (!m.visible) return;
+  // the edge now: each slice's average place, smoothed, and the length along it
+  let pts = L.edge.map((vs) => { const q = new THREE.Vector3(); for (const v of vs) q.add(new THREE.Vector3(pos[3 * v], pos[3 * v + 1], pos[3 * v + 2])); return q.divideScalar(vs.length); });
+  pts = pts.map((q, i) => (i === 0 || i === pts.length - 1) ? q : q.clone().multiplyScalar(2).add(pts[i - 1]).add(pts[i + 1]).multiplyScalar(0.25));
+  const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1]));
+  const len = cum[cum.length - 1] || 1e-3;
+  const along = (u) => {   // the point at length u (past the ends: straight on)
+    let i = 1; while (i < pts.length - 1 && cum[i] < u) i++;
+    const a = pts[i - 1], b = pts[i], f = (u - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1e-6);
+    return [a.clone().lerp(b, f), b.clone().sub(a).normalize()];
+  };
+  const c = L.c, from = P.lashFrom ?? 0.02, to = P.lashTo ?? 1;
+  const sc = len * (to - from) / LASH.width * (P.lashSize ?? 70) / 100;
+  const turn = rad((P.lashCurl ?? 0) + (P.lashShut ?? 70) * close), ct = Math.cos(turn), st = Math.sin(turn), lift = (P.lashLift ?? 0.3) / 1000;
+  const arr = m.geometry.attributes.position.array, N = new THREE.Vector3(), U = new THREE.Vector3(), q = new THREE.Vector3();
+  const cache = new Map();
+  for (let k = 0; k < LASH.t.length; k++) {
+    const t = from + (to - from) * LASH.t[k], key = Math.round(t * 400);
+    let fr = cache.get(key);
+    if (!fr) {
+      const [r, T] = along(t * len);
+      N.copy(r).sub(c).normalize();
+      U.crossVectors(N, T).normalize();
+      // up: towards the brow (away from the lower lid) over the ball
+      if (U.y * (r.z - c.z) - U.z * (r.y - c.y) < 0) U.negate();
+      fr = [r.clone().addScaledVector(N, lift), N.clone(), U.clone()]; cache.set(key, fr);
+    }
+    const up = LASH.up[k] * sc, fw = LASH.fwd[k] * sc, u = up * ct - fw * st, f = up * st + fw * ct;
+    q.copy(fr[0]).addScaledVector(fr[2], u).addScaledVector(fr[1], f);
+    arr[3 * k] = q.x; arr[3 * k + 1] = q.y; arr[3 * k + 2] = q.z;
+  }
+  m.geometry.attributes.position.needsUpdate = true;
+  m.geometry.computeVertexNormals();
+}
 let lidNow = { L: 0, R: 0 }, blinkT0 = -1, nextBlink = 0;
 // close: 0 open .. 1 shut (both eyes); the look up/down moves the lids too
 function poseLids(close) {
@@ -242,6 +323,8 @@ function poseLids(close) {
     });
   }
   p.needsUpdate = true; if (nr) nr.needsUpdate = true;
+  lashMat.color.setHSL(350 / 360, 0.18, (P.lashTone ?? 12) / 100, THREE.SRGBColorSpace);
+  for (const s of Object.keys(LIDS)) placeLashes(s, close);
 }
 // one blink: shut quickly (40 % of the time), open more slowly
 function blinkAt(t) {
@@ -508,6 +591,23 @@ gazeRow.appendChild(play);
   slider('lidClear', 'Off the ball', 0, 3, 0.1, 'mm', gazeRow);
   slider('blinkMs', 'Blink length', 100, 600, 10, 'ms', gazeRow);
   slider('blinkEvery', 'Blink every', 0, 10, 0.5, 's', gazeRow);
+  const lh = document.createElement('h2');
+  lh.innerHTML = '<span>Lashes</span><button>Reset</button>';
+  gazeRow.appendChild(lh);
+  lh.querySelector('button').onclick = () => { remember(); for (const n of Object.keys(LASH_DEFAULTS)) P[n] = DEFAULTS[n]; commit(); refresh(); };
+  const on = document.createElement('label'); on.innerHTML = '<input type="checkbox"> Show the lashes';
+  gazeRow.appendChild(on);
+  const onBox = on.querySelector('input');
+  onBox.onchange = () => { remember(); P.lashOn = onBox.checked; commit(); update(); };
+  inputs.lashOn = (v) => { onBox.checked = !!v; };
+  slider('lashSize', 'Size', 20, 160, 1, '%', gazeRow);
+  slider('lashCurl', 'Curl', -60, 60, 1, '°', gazeRow);
+  slider('lashShut', 'Turn as it shuts', -60, 120, 1, '°', gazeRow);
+  slider('lashLift', 'Off the lid', -1, 2, 0.05, 'mm', gazeRow);
+  slider('lashFrom', 'Start (inner)', -0.2, 0.5, 0.01, '', gazeRow);
+  slider('lashTo', 'End (outer)', 0.5, 1.4, 0.01, '', gazeRow);
+  slider('lashTone', 'Lightness', 0, 60, 1, '%', gazeRow);
+  if (!LASH) { const n2 = document.createElement('div'); n2.className = 'hint'; n2.textContent = 'Could not load the lash model.'; gazeRow.appendChild(n2); }
   const r = document.createElement('div'); r.className = 'row';
   r.innerHTML = '<button id="blink">Blink</button>';
   gazeRow.appendChild(r);
