@@ -80,6 +80,41 @@ function placeHair(g, P) {
   g.attributes.position.needsUpdate = true; g.attributes.normal.needsUpdate = true;
 }
 
+// The look of the Mira 3D Studio page: no scene lights and no tone mapping;
+// each lit surface is its own colour times a shade worked out from its normal
+// as seen from the camera (a soft key from the upper left front, a cool rim
+// from the upper right back, a warm rim from the left back and a small
+// highlight), slightly warmer where it faces the key. Mira multiplies the
+// colours as they are on screen, so the shade is applied as shade^2.2 here,
+// where three.js works in linear colour.
+const STUDIO = `
+  { vec3 n = normalize(vStudioN); if (!gl_FrontFacing) n = -n;
+    float diff = clamp(dot(n, vec3(-.39, .52, .76)), 0., 1.);
+    float rim = pow(max(0., dot(n, vec3(.72, .45, -.49))), 2.);
+    float warm = pow(max(0., dot(n, vec3(-.82, .34, -.31))), 3.);
+    float spec = pow(max(0., dot(n, vec3(-.21, .24, .945))), 26.);
+    vec3 shade = vec3(.796 + .308 * diff + .53 * rim + .48 * warm + .076 * spec);
+    shade.r *= .994 + .045 * diff; shade.b *= 1.06 - .073 * diff;
+    diffuseColor.rgb *= pow(shade, vec3(2.2)); }`;
+// A plain (unlit) copy of a model's material, lit by STUDIO if lit is true;
+// bend: the head's neck turn (uHead, aBend).
+function studioMaterial(src, { lit = true, bend = null, extra = null } = {}) {
+  const m = new THREE.MeshBasicMaterial({ map: src.map ?? null, color: src.color ?? 0xffffff, side: src.side, vertexColors: src.vertexColors, transparent: src.transparent, alphaTest: src.alphaTest });
+  m.onBeforeCompile = (sh) => {
+    let v = sh.vertexShader, f = sh.fragmentShader;
+    if (bend) { sh.uniforms.uHead = bend; v = 'uniform mat4 uHead;\nattribute float aBend;\n' + v; }
+    if (lit) { v = 'varying vec3 vStudioN;\n' + v; f = 'varying vec3 vStudioN;\n' + f; }
+    v = v.replace('#include <begin_vertex>', `#include <begin_vertex>
+  ${bend ? 'transformed = mix(transformed, (uHead * vec4(transformed, 1.0)).xyz, aBend);' : ''}
+  ${lit ? `vStudioN = normalMatrix * ${bend ? 'mix(normal, mat3(uHead) * normal, aBend)' : 'normal'};` : ''}`);
+    if (lit) f = f.replace('#include <map_fragment>', '#include <map_fragment>' + STUDIO);
+    sh.vertexShader = v; sh.fragmentShader = f;
+    extra?.(sh);
+  };
+  m.customProgramCacheKey = () => `studio-${lit}-${!!bend}-${extra ? 'x' : ''}`;
+  return m;
+}
+
 export class Avatar {
   constructor(canvas) {
     this.level = 0; this.target = 0; this.mood = 'idle';
@@ -94,9 +129,7 @@ export class Avatar {
       minPolarAngle: Math.PI * 0.4, maxPolarAngle: Math.PI * 0.6, minAzimuthAngle: -0.6, maxAzimuthAngle: 0.6 });
     // the same lights as the playground pages (talking test, teeth, eyeballs),
     // no tone mapping, so she looks as she does there
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#40384a', 1.6));
-    const key = new THREE.DirectionalLight('#ffffff', 1.6); key.position.set(0.4, 0.8, 1); this.scene.add(key);
-    const fill = new THREE.DirectionalLight('#ffffff', 0.6); fill.position.set(-0.3, -0.2, 0.6); this.scene.add(fill);
+    // no lights: every material shades itself (studioMaterial)
     this.uHead = { value: new THREE.Matrix4() };
     this.gaze = { now: new THREE.Vector2(), goal: new THREE.Vector2(), next: 1 };
     this.gestures = [];
@@ -173,8 +206,7 @@ export class Avatar {
     for (const m of [head, hair]) {
       m.removeFromParent(); m.position.set(0, 0, 0); m.quaternion.identity(); m.scale.setScalar(1);
       m.frustumCulled = false;
-      m.material = m.material.clone(); m.material.side = THREE.DoubleSide;
-      this.neckBend(m.material);
+      m.material = studioMaterial(Object.assign(m.material.clone(), { side: THREE.DoubleSide }), { bend: this.uHead });
       this.model.add(m);
     }
     this.head = head; this.hair = hair;
@@ -203,20 +235,6 @@ export class Avatar {
     this.pose({ jaw: 0, lipsMeet: 1, round: 0, wide: 0 });
   }
 
-  // The head turns about the top of her neck; the neck bends into it and the
-  // shoulders stay (in the vertex shader).
-  neckBend(material) {
-    material.onBeforeCompile = (sh) => {
-      sh.uniforms.uHead = this.uHead;
-      sh.vertexShader = 'uniform mat4 uHead;\nattribute float aBend;\n' + sh.vertexShader
-        .replace('#include <begin_vertex>', `#include <begin_vertex>
-  transformed = mix(transformed, (uHead * vec4(transformed, 1.0)).xyz, aBend);`)
-        .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
-  objectNormal = normalize(mix(objectNormal, mat3(uHead) * objectNormal, aBend));`);
-    };
-    material.customProgramCacheKey = () => 'joi-neck';
-  }
-
   readTalk(buf, n) {
     const len = new DataView(buf).getUint32(0, true);
     const h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len)));
@@ -232,7 +250,7 @@ export class Avatar {
   }
 
   addTeeth(src) {
-    const mat = src.material.clone();
+    const mat = studioMaterial(src.material);
     const row = (upper) => {
       const g0 = src.geometry.index ? src.geometry.toNonIndexed() : src.geometry.clone(), keep = [];
       for (let f = 0; f < g0.attributes.position.count; f += 3) if (!LOWER(f / 3) === upper) keep.push(f);
@@ -337,18 +355,15 @@ export class Avatar {
       g.computeVertexNormals();
       return g;
     };
-    const mat = src.material.clone();
-    mat.map = this.recolourIris(irisTex) ?? irisTex ?? mat.map;
-    mat.vertexColors = true;
+    // unlit, as Mira's eyes: their own colours, with the dark ring round the iris
     const ring = new THREE.Vector3(E.ringDark / 100, E.ringAt, Math.max(0.2, E.ringWidth));
-    mat.onBeforeCompile = (sh) => {
+    const mat = studioMaterial({ map: this.recolourIris(irisTex) ?? irisTex ?? src.material.map, vertexColors: true, side: THREE.FrontSide }, { lit: false, extra: (sh) => {
       sh.uniforms.uRing = { value: ring };
       sh.vertexShader = 'attribute float aDeg;\nvarying float vDeg;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvDeg = aDeg;');
       sh.fragmentShader = 'varying float vDeg;\nuniform vec3 uRing;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
   { float e = vDeg - uRing.y; float wd = e < 0.0 ? uRing.z : uRing.z * 0.45;
     diffuseColor.rgb *= 1.0 - uRing.x * exp(-(e * e) / (wd * wd)); }`);
-    };
-    mat.customProgramCacheKey = () => 'joi-eye';
+    } });
     this.eyes = {};
     this.eyeGroup = new THREE.Group(); this.eyeGroup.matrixAutoUpdate = false;
     this.model.add(this.eyeGroup);
