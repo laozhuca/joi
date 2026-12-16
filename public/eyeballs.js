@@ -32,16 +32,22 @@ const CX = FRONT ? 0 : 3;   // mm
 // ball), yaw and pitch (where it looks at rest, degrees: + outwards / + up).
 // Linked: a change to one eye is made to the other too, mirrored (left/right
 // the other way); the values each eye has are kept.
+// Eyelids: close (the test, %), reach (how far a full blink goes, % of the
+// eye's opening: over 100 tucks the lid under the lower lid), follow (how much
+// the upper lids go with the look up and down, %), blinkMs (one blink's
+// length), every (seconds between blinks, 0: none), clear (mm the lid is kept
+// off the ball).
+const LID_DEFAULTS = { lidClose: 0, lidHeight: 26, lidReach: 112, lidFollow: 40, blinkMs: 220, blinkEvery: 4, lidClear: 1 };
 const DEFAULTS = FRONT ? {
   // a sphere fitted to the frontal model's painted eyeballs (both sides, mirrored)
-  link: true, gazeX: 0, gazeY: 0,
+  link: true, gazeX: 0, gazeY: 0, ...LID_DEFAULTS,
   edgePink: 90, edgeLight: 85, pinkFrom: 30, pinkTo: 58, irisLight: 170, irisSat: 100, irisHue: 0, ringDark: 80, ringAt: 26.5, ringWidth: 3,
   Lx: -52.8, Ly: 546.6, Lz: 108.7, Lsize: 28.4, Liris: 16, Lyaw: 0, Lpitch: 0,
   Rx: 52.8, Ry: 546.6, Rz: 108.7, Rsize: 28.4, Riris: 16, Ryaw: 0, Rpitch: 0,
 } : {
   // a sphere fitted to each of her head's painted eyeballs (she is not quite
   // symmetrical, so the two are not linked)
-  link: false, gazeX: 0, gazeY: 0, edgePink: 90, edgeLight: 85, pinkFrom: 30, pinkTo: 58, irisLight: 170, irisSat: 100, irisHue: 0, ringDark: 80, ringAt: 26.5, ringWidth: 3,
+  link: false, gazeX: 0, gazeY: 0, ...LID_DEFAULTS, edgePink: 90, edgeLight: 85, pinkFrom: 30, pinkTo: 58, irisLight: 170, irisSat: 100, irisHue: 0, ringDark: 80, ringAt: 26.5, ringWidth: 3,
   Lx: -52.7, Ly: 547.8, Lz: 108.8, Lsize: 28.7, Liris: 16.3, Lyaw: 0, Lpitch: 0,
   Rx: 54.3, Ry: 548.6, Rz: 99.7, Rsize: 29.5, Riris: 16.2, Ryaw: 0, Rpitch: 0,
 };
@@ -115,6 +121,8 @@ const names = segInfo.segments.map((s) => s.name);
 const geo = headSrc.geometry;
 const n = geo.attributes.position.count;
 const pos = geo.attributes.position.array;
+const basePos = pos.slice();
+const baseNor = geo.attributes.normal ? geo.attributes.normal.array.slice() : null;
 const triIdx = Uint32Array.from(geo.index.array);
 if (labels.length !== triIdx.length / 3) status.textContent = 'The parts do not match the head model';
 
@@ -135,9 +143,11 @@ function regroup() {
 }
 // each part's vertices
 const rad = THREE.MathUtils.degToRad;
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const SIDE = { L: 'Left', R: 'Right' }, SIDE0 = SIDE;
 const partVerts = {};
+const seen = names.map(() => new Uint8Array(n));
 {
-  const seen = names.map(() => new Uint8Array(n));
   for (let f = 0; f < labels.length; f++) for (let k = 0; k < 3; k++) seen[labels[f]][triIdx[3 * f + k]] = 1;
   // (a Left or Right part keeps only its own side's: her head's Eyeball Right
   // has a few stray triangles on the left eye)
@@ -147,13 +157,105 @@ const partVerts = {};
     partVerts[p] = vs;
   });
 }
-const V = (v) => new THREE.Vector3(pos[3 * v], pos[3 * v + 1], pos[3 * v + 2]);
+const V = (v) => new THREE.Vector3(basePos[3 * v], basePos[3 * v + 1], basePos[3 * v + 2]);
+
+// ---- eyelids -------------------------------------------------------------------
+// A blink turns the skin over each eye down about the eyeball's centre (round
+// the head's x axis), so the upper lid glides over the ball. How far: at each
+// x, the angle from the top to the bottom of the eye opening there (the
+// painted eyeball's highest and lowest points), so the lid meets the lower lid
+// all along and nothing moves past the corners. How much each vertex takes:
+// all of it at the lid's edge (and the lid's lower half), fading to none
+// lidHeight degrees above the edge; nothing below the middle of the opening
+// (the lower lid). Vertices are matched by place, so the texture seams hold.
+const LIDS = {};
+for (const s of ['L', 'R']) {
+  const side = SIDE0[s], iBall = names.indexOf('Eyeball ' + side);
+  if (iBall < 0 || !names.includes('Eyelid ' + side)) continue;
+  const ball = (partVerts['Eyeball ' + side] ?? []);
+  if (ball.length < 8) continue;
+  const bx = ball.map((v) => basePos[3 * v]), by = ball.map((v) => basePos[3 * v + 1]);
+  const x0 = Math.min(...bx), x1 = Math.max(...bx), y0 = Math.min(...by);
+  // every vertex round the eye (the lid, the skin over it, the corners), but
+  // not the painted eyeball nor the far side
+  const near = [];
+  for (let v = 0; v < n; v++) {
+    const x = basePos[3 * v], y = basePos[3 * v + 1];
+    if (x < x0 - 0.012 || x > x1 + 0.012 || y < y0 - 0.004 || y > y0 + 0.06) continue;
+    if (seen[iBall][v] && !names.some((_, i) => i !== iBall && seen[i][v])) continue;
+    near.push(v);
+  }
+  LIDS[s] = { ball, near, x0, x1, key: '', theta: new Float32Array(near.length), w: new Float32Array(near.length) };
+}
+// a function of x from points (x, value): 3 mm bins averaged and smoothed, joined by straight lines, ends held
+function profile(pts) {
+  const bins = new Map();
+  for (const [x, y] of pts) { const b = Math.round(x / 0.003); const e = bins.get(b) ?? [0, 0, 0]; e[0] += x; e[1] += y; e[2]++; bins.set(b, e); }
+  let xs = [...bins.values()].map((e) => [e[0] / e[2], e[1] / e[2]]).sort((a, b) => a[0] - b[0]);
+  xs = xs.map((p, i) => [p[0], ((xs[i - 1] ?? p)[1] + 2 * p[1] + (xs[i + 1] ?? p)[1]) / 4]);
+  return (x) => {
+    if (x <= xs[0][0]) return xs[0][1];
+    for (let i = 1; i < xs.length; i++) if (x <= xs[i][0]) { const t = (x - xs[i - 1][0]) / (xs[i][0] - xs[i - 1][0]); return xs[i - 1][1] + t * (xs[i][1] - xs[i - 1][1]); }
+    return xs[xs.length - 1][1];
+  };
+}
+// the angle (about x through the centre) of a vertex: + up
+const ang = (v, c) => Math.atan2(basePos[3 * v + 1] - c.y, basePos[3 * v + 2] - c.z);
+// For each vertex round the eye: how far a full blink turns it (theta: the
+// eye's opening at its x, none past the corners) and how much of that it takes
+// (w: all of it at the lid's edge, fading out over lidHeight degrees above).
+function lidProfile(s) {
+  const L = LIDS[s], c = new THREE.Vector3(P[s + 'x'], P[s + 'y'], P[s + 'z']).multiplyScalar(0.001);
+  const key = `${c.x}/${c.y}/${c.z}/${P.lidHeight}`; if (L.key === key) return; L.key = key; L.c = c;
+  const bins = new Map();
+  for (const v of L.ball) { const x = basePos[3 * v], k = Math.round(x / 0.003), a = ang(v, c), e = bins.get(k) ?? [0, 0, -9, 9]; e[0] += x; e[1]++; e[2] = Math.max(e[2], a); e[3] = Math.min(e[3], a); bins.set(k, e); }
+  const b2 = [...bins.values()].filter((e) => e[1] >= 2);
+  const top = profile(b2.map((e) => [e[0] / e[1], e[2]])), bot = profile(b2.map((e) => [e[0] / e[1], e[3]]));
+  const H = rad(Math.max(2, P.lidHeight ?? 26));
+  L.near.forEach((v, k) => {
+    const x = basePos[3 * v], a = ang(v, c), t = top(x), mid = (t + bot(x)) / 2;
+    const ends = smooth(L.x0 - 0.008, L.x0 + 0.002, x) * (1 - smooth(L.x1 - 0.002, L.x1 + 0.008, x));
+    L.theta[k] = Math.max(0, t - bot(x)) * ends;
+    L.w[k] = smooth(mid - rad(2), mid + rad(2), a) * (1 - smooth(0, H, a - t));
+  });
+}
+let lidNow = { L: 0, R: 0 }, blinkT0 = -1, nextBlink = 0;
+// close: 0 open .. 1 shut (both eyes); the look up/down moves the lids too
+function poseLids(close) {
+  const p = geo.attributes.position, nr = geo.attributes.normal;
+  for (const s of Object.keys(LIDS)) {
+    lidProfile(s);
+    const L = LIDS[s], c = L.c, R = P[s + 'size'] / 1000 + (P.lidClear ?? 0.6) / 1000, reach = (P.lidReach ?? 106) / 100;
+    const look = -rad(P.gazeY + P[s + 'pitch']) * (P.lidFollow ?? 40) / 100;   // looking down: the lid comes down with it
+    lidNow[s] = close;
+    L.near.forEach((v, k) => {
+      if (!L.w[k] || !L.theta[k]) { pos[3 * v + 1] = basePos[3 * v + 1]; pos[3 * v + 2] = basePos[3 * v + 2]; return; }
+      const full = L.theta[k] * reach;
+      const a = L.w[k] * Math.min(full, Math.max(-0.3 * full, close * full + look * (1 - close)));
+      const y = basePos[3 * v + 1] - c.y, z = basePos[3 * v + 2] - c.z, co = Math.cos(a), si = -Math.sin(a);
+      // turned down by a (about x), and kept off the ball
+      let ny = y * co + z * si, nz = -y * si + z * co;
+      const d = Math.hypot(ny, nz, basePos[3 * v] - c.x), push = Math.min(1, 4 * L.w[k]) * Math.max(0, R - d) * Math.min(1, Math.abs(a) / 0.03);
+      if (d > 0) { const f = 1 + push / d; ny *= f; nz *= f; }
+      pos[3 * v + 1] = c.y + ny; pos[3 * v + 2] = c.z + nz;
+      if (baseNor) { const by = baseNor[3 * v + 1], bz = baseNor[3 * v + 2]; nr.array[3 * v + 1] = by * co + bz * si; nr.array[3 * v + 2] = -by * si + bz * co; }
+    });
+  }
+  p.needsUpdate = true; if (nr) nr.needsUpdate = true;
+}
+// one blink: shut quickly (40 % of the time), open more slowly
+function blinkAt(t) {
+  if (blinkT0 < 0) return null;
+  const T = Math.max(60, P.blinkMs ?? 220), e = t - blinkT0;
+  if (e >= T) { blinkT0 = -1; return null; }
+  const tc = 0.4 * T;
+  return e < tc ? smooth(0, 1, e / tc) : 1 - smooth(0, 1, (e - tc) / (T - tc));
+}
 
 // The eyeball model: centred, iris towards +z, radius ~0.95. Made radius 1
 // with its iris widened or shrunk to the chosen size (degrees from the front;
 // the model's own is about 27), the white kept where it is.
 const MODEL_IRIS = 27;
-const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const eyeBase = eyeSrc.geometry.clone();
 let rMax = 0;
 { const p = eyeBase.attributes.position; for (let k = 0; k < p.count; k++) rMax = Math.max(rMax, Math.hypot(p.getX(k), p.getY(k), p.getZ(k))); }
@@ -297,6 +399,7 @@ function update() {
     mesh.rotation.set(-rad(P[s + 'pitch'] + P.gazeY), rad(out * P[s + 'yaw'] + P.gazeX), 0);
   }
   cutPlane.constant = -P.Lx / 1000;
+  if (blinkT0 < 0) poseLids((P.lidClose ?? 0) / 100);
   scheduleFit();
 }
 
@@ -308,7 +411,6 @@ const fitBox = document.getElementById('fit');
 const grade = (mm, ok = 0.5, fair = 1.5) => (mm <= ok ? 'good' : mm <= fair ? 'fair' : 'bad');
 let fitTimer = null, lastFit = null;
 function scheduleFit() { clearTimeout(fitTimer); fitTimer = setTimeout(measure, 120); }
-const SIDE = { L: 'Left', R: 'Right' };
 function measure() {
   const cutIdx = new Set([...cutSet].map((p) => names.indexOf(p)));
   const fit = {};
@@ -394,6 +496,23 @@ const play = document.createElement('div');
 play.className = 'row';
 play.innerHTML = '<button id="ahead">Look ahead</button><button id="animate">Look around</button>';
 gazeRow.appendChild(play);
+{
+  const h = document.createElement('h2');
+  h.innerHTML = '<span>Eyelids (both eyes)</span><button>Reset</button>';
+  gazeRow.appendChild(h);
+  h.querySelector('button').onclick = () => { remember(); for (const n of Object.keys(LID_DEFAULTS)) P[n] = DEFAULTS[n]; commit(); refresh(); };
+  slider('lidClose', '<b>Close</b>', 0, 100, 1, '%', gazeRow);
+  slider('lidReach', 'Shut reaches', 80, 130, 1, '%', gazeRow);
+  slider('lidHeight', 'Lid height', 4, 40, 0.5, '°', gazeRow);
+  slider('lidFollow', 'Follow the look', 0, 100, 1, '%', gazeRow);
+  slider('lidClear', 'Off the ball', 0, 3, 0.1, 'mm', gazeRow);
+  slider('blinkMs', 'Blink length', 100, 600, 10, 'ms', gazeRow);
+  slider('blinkEvery', 'Blink every', 0, 10, 0.5, 's', gazeRow);
+  const r = document.createElement('div'); r.className = 'row';
+  r.innerHTML = '<button id="blink">Blink</button>';
+  gazeRow.appendChild(r);
+  if (!Object.keys(LIDS).length) { const n2 = document.createElement('div'); n2.className = 'hint'; n2.textContent = 'This head has no Eyelid parts to move.'; gazeRow.appendChild(n2); }
+}
 const box = document.getElementById('controls');
 const linkRow = document.createElement('label');
 linkRow.innerHTML = '<input type="checkbox" id="link"> Link both eyes (a change to one is made to the other, mirrored)';
@@ -468,6 +587,7 @@ resetBtn.onclick = () => {
   clearTimeout(armed); armed = null; resetBtn.textContent = 'Reset all';
   remember(); P = { ...DEFAULTS }; commit(); refresh();
 };
+document.getElementById('blink').onclick = () => { blinkT0 = performance.now(); };
 document.getElementById('fit-painted').onclick = () => { remember(); fitPainted(); commit(); refresh(); };
 let anim = null;
 const stopAnim = () => { if (anim) { cancelAnimationFrame(anim); anim = null; document.getElementById('animate').textContent = 'Look around'; } };
@@ -542,7 +662,7 @@ async function saveForClaude(auto) {
     const savedAt = Date.now();
     await db.doc(DOC).set({
       params: P, fit: lastFit, view: viewSettings(), savedAt,
-      units: 'L: the eyeball in place of the part Eyeball Left, R: Eyeball Right. x, y, z: its centre in mm in head coordinates (y up, z forward); size: its radius in mm; iris: degrees from the front of the ball; yaw: degrees outwards (away from her middle), pitch: degrees up, at rest; gazeX/gazeY: the test look, degrees',
+      units: 'L: the eyeball in place of the part Eyeball Left, R: Eyeball Right. x, y, z: its centre in mm in head coordinates (y up, z forward); size: its radius in mm; iris: degrees from the front of the ball; yaw: degrees outwards (away from her middle), pitch: degrees up, at rest; gazeX/gazeY: the test look, degrees; lidClose: the test close (%), lidReach: how far a full blink goes (% of the opening), lidHeight: how far above the lid edge the skin moves (degrees), lidFollow: how much the upper lids follow the look up/down (%), lidClear: mm kept between lid and ball, blinkMs: one blink, blinkEvery: seconds between blinks (0 none)',
     });
     try { const s = JSON.parse(localStorage.getItem(STORE) || '{}'); s.savedAt = savedAt; localStorage.setItem(STORE, JSON.stringify(s)); } catch { /* fine */ }
     saveNote.textContent = `${auto ? 'Autosaved' : 'Saved'} ${clock(savedAt)}. Claude can read it now.`;
@@ -578,5 +698,11 @@ looks();
 refresh();
 measure();
 status.textContent = 'Drag to turn, scroll to zoom, right-drag to move.';
-renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
-window.eyesPage = { P: () => P, update, measure: () => (measure(), lastFit), view, refresh, fitPainted, set: (o) => { Object.assign(P, o); refresh(); } };
+renderer.setAnimationLoop((t) => {
+  t = performance.now();
+  if (blinkT0 < 0 && P.blinkEvery > 0) { if (!nextBlink) nextBlink = t + P.blinkEvery * 1000; if (t >= nextBlink) { blinkT0 = t; nextBlink = t + P.blinkEvery * 1000 * (0.7 + 0.6 * Math.random()); } } else if (!(P.blinkEvery > 0)) nextBlink = 0;
+  const b = blinkAt(t), base = (P.lidClose ?? 0) / 100;
+  if (b !== null) poseLids(base + (1 - base) * b); else if (lidNow.L !== base || lidNow.R !== base) poseLids(base);
+  controls.update(); renderer.render(scene, camera);
+});
+window.eyesPage = { LIDS, poseLids, geo, blink: () => { blinkT0 = performance.now(); }, P: () => P, update, measure: () => (measure(), lastFit), view, refresh, fitPainted, set: (o) => { Object.assign(P, o); refresh(); } };
