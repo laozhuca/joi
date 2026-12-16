@@ -2,8 +2,9 @@
 // refitted to it (models/front2-hair.glb, scripts/rebuild/hair_front2.py), the
 // denture (models/parts/teeth.glb) and the eyeball model in place of the
 // painted eyes. Same interface as avatar.js (load, speak, setLevel, setMood,
-// setCover, gesture), but she does not blink or make faces: this head has no
-// eyelid or expression shapes yet. Her mouth moves by the talking rig
+// setCover, gesture). She blinks (eyelids.js: her upper lids close over the
+// eyeballs, with the upper lashes on them) but does not make faces: this head
+// has no expression shapes yet. Her mouth moves by the talking rig
 // (models/talk-front2.bin: the jaw's weights and the lip shapes), as on the
 // talking test page, with its teeth setup (models/teeth-setup-front2.json),
 // mouth shapes and lights; the eyeballs as on the eyeballs page
@@ -11,6 +12,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { makeLids } from './eyelids.js?v=1';
 // The mouth shapes of the talking test (jaw in degrees, the others 0 to 1),
 // and which of them each of lipsync.js's sounds is.
 const V = (jaw, lipsMeet = 0, round = 0, wide = 0) => ({ jaw, lipsMeet, round, wide });
@@ -159,10 +161,11 @@ export class Avatar {
     const rest = Promise.all([
       glb(`${dir}front2-hair.glb?v=2`), glb(`${dir}parts/teeth.glb?v=1`), glb(`${dir}parts/eyeball.glb?v=1`), tex(`${dir}parts/eyeball-color.jpg?v=1`),
       bytes(`${dir}talk-front2.bin?v=2`), bytes(`${dir}front2-teeth-segments.bin?v=18`), json(`${dir}front2-teeth-segments.json?v=18`),
-      json(`${dir}teeth-setup-front2.json?v=2`), json(`${dir}eyes-setup-front2.json?v=2`), json(`${dir}hair-setup-front2.json?v=1`).catch(() => null),
+      json(`${dir}teeth-setup-front2.json?v=2`), json(`${dir}eyes-setup-front2.json?v=3`), json(`${dir}hair-setup-front2.json?v=2`).catch(() => null),
+      glb(`${dir}parts/lashes-upper.glb?v=1`).catch(() => null),
     ]);
     const head = await loader.loadAsync(url, (e) => e.total && onProgress(e.loaded / e.total)).then(first);
-    const [hair, teeth, eyeball, irisTex, talkBuf, labelsBuf, segInfo, teethSet, eyesSet, hairSet] = await rest;
+    const [hair, teeth, eyeball, irisTex, talkBuf, labelsBuf, segInfo, teethSet, eyesSet, hairSet, lashes] = await rest;
     if (hairSet) placeHair(hair.geometry, hairSet.params);
     const labels = new Uint8Array(labelsBuf), names = segInfo.segments.map((s) => s.name);
     this.S = teethSet; this.E = eyesSet.params;
@@ -195,6 +198,7 @@ export class Avatar {
     {
       const drop = new Set(['Teeth', 'Eyeball Left', 'Eyeball Right'].map((p) => names.indexOf(p)));
       const idx = geo.index.array, keep = [], eyeVerts = [];
+      this.allIdx = Uint32Array.from(idx);
       for (let f = 0; f < idx.length / 3; f++) {
         if (!drop.has(labels[f])) keep.push(idx[3 * f], idx[3 * f + 1], idx[3 * f + 2]);
         else if (names[labels[f]] !== 'Teeth') eyeVerts.push(idx[3 * f], idx[3 * f + 1], idx[3 * f + 2]);
@@ -213,6 +217,13 @@ export class Avatar {
     this.readTalk(talkBuf, n);
     this.addTeeth(teeth);
     this.addEyes(eyeball, irisTex);
+    // the eyelids and the upper lashes, which ride on the head with the eyeballs
+    {
+      const lashMat = studioMaterial({ color: new THREE.Color().setHSL(350 / 360, 0.18, (this.E.lashTone ?? 12) / 100, THREE.SRGBColorSpace), side: THREE.DoubleSide });
+      this.lids = makeLids({ base: this.base, index: this.allIdx, labels, names, E: this.E, lashGeo: lashes?.geometry ?? null, lashMat });
+      for (const m of this.lids.lashes) this.eyeGroup.add(m);
+      this.blink = { start: -1, next: 1.5 };
+    }
 
     this.frame = () => {
       const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
@@ -456,6 +467,13 @@ export class Avatar {
       for (const p in this.shape) this.shape[p] += (g[p] - this.shape[p]) * follow;
       this.pose(this.shape);
       const gz = this.lookAt(t);
+      // blinks: every blinkEvery seconds or so, and now and then a second one right after
+      const B = this.blink, every = this.E.blinkEvery ?? 4;
+      if (every > 0 && B.start < 0 && t >= B.next) { B.start = t; B.next = t + every * (0.6 + 0.8 * Math.random()); if (Math.random() < 0.15) B.next = t + 0.45; }
+      let b = B.start >= 0 ? this.lids.blinkAt((t - B.start) * 1000) : null;
+      if (b === null) { B.start = -1; b = 0; }
+      const rest = (this.E.lidClose ?? 0) / 100;
+      this.lids.pose(this.geo.attributes.position.array, this.geo.attributes.normal.array, this.baseN, rest + (1 - rest) * b, gz.y);
       for (const side of ['L', 'R']) {
         const out = side === 'L' ? -1 : 1;
         this.eyes[side].rotation.set(-rad(this.E[side + 'pitch']) - gz.y, rad(out * this.E[side + 'yaw']) + gz.x, 0);
