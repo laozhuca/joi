@@ -1,7 +1,8 @@
 # Deploys Joi's reply server (server/) to Cloud Run whenever it changes on main.
 # Signs in to Google Cloud with Workload Identity Federation (no stored keys),
 # set up once with server/setup-cicd.sh. Needs the repository variables
-# GCP_PROJECT and GCP_PROJECT_NUMBER; until they are set, it does nothing.
+# GCP_PROJECT and GCP_PROJECT_NUMBER (Settings → Secrets and variables → Actions);
+# until they are set, it does nothing.
 name: Deploy reply server
 
 on:
