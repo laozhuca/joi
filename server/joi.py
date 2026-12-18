@@ -9,7 +9,8 @@ the site's origin is answered, each visitor may send a few messages a minute
 and a day, and the whole server stops answering after a daily total. Counts
 are kept in memory: run a single instance (deploy.sh sets --max-instances=1).
 
-Uses only the standard library, so the container needs nothing installed.
+Uses only the standard library, except for signed-in visitors (accounts.py:
+Google sign-in and Firestore), which are off unless FIREBASE_PROJECT is set.
 """
 from __future__ import annotations
 
@@ -24,6 +25,8 @@ import urllib.error
 import urllib.request
 from collections import defaultdict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import accounts
 
 OPENROUTER_URL = os.getenv("OPENROUTER_URL", "https://openrouter.ai/api/v1/chat/completions")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
@@ -313,7 +316,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         # The page calls this on open to wake the server; it is free and unlimited.
         if self.path == "/health":
-            self._send(200, {"ok": True, "speech": bool(FISH_API_KEY)})
+            self._send(200, {"ok": True, "speech": bool(FISH_API_KEY), "accounts": accounts.enabled()})
         else:
             self._send(404, {"error": "Not found."})
 
@@ -322,6 +325,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.speak()
         if self.path == "/remember":
             return self.remember()
+        if self.path in ("/session", "/forget"):
+            return self.account()
         if self.path != "/reply":
             return self._send(404, {"error": "Not found."})
         if self.headers.get("Origin", "") not in ALLOWED_ORIGINS:
@@ -330,7 +335,7 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             size = 0
-        if size <= 0 or size > (MAX_MESSAGE_CHARS * 4 + 64) * MAX_TURNS + MAX_MEMORY_CHARS * 4 + 256:
+        if size <= 0 or size > (MAX_MESSAGE_CHARS * 4 + 64) * MAX_TURNS + MAX_MEMORY_CHARS * 4 + 4096 + 256:
             return self._send(413, {"error": "The message is too long."})
         try:
             raw = self.rfile.read(size).decode("utf-8")
@@ -352,12 +357,23 @@ class Handler(BaseHTTPRequestHandler):
             offset = int(offset) if isinstance(offset, (int, float)) and -16 * 60 <= offset <= 16 * 60 else None
             # Joi's notes about this visitor, kept in their browser (see /remember)
             memory = " ".join(str(sent.get("memory") or "").split())[:MAX_MEMORY_CHARS]
+            token = sent.get("token")
         except (ValueError, AttributeError):
             return self._send(400, {"error": "Unreadable message."})
         if not turns or turns[-1]["role"] != "user":
             return self._send(400, {"error": "Empty message."})
         if len(turns[-1]["content"]) > MAX_MESSAGE_CHARS:
             return self._send(413, {"error": "The message is too long."})
+        # Signed in: the earlier turns and notes come from their account, not the page.
+        who = accounts.user(token) if token else None
+        if token and not who:
+            return self._send(401, {"error": "Please sign in again."})
+        if who:
+            try:
+                stored, memory = accounts.recent(who)
+                turns = [*stored, turns[-1]]
+            except Exception as error:  # noqa: BLE001 - Firestore down: answer from what the page sent
+                log.warning("account read failed: %s", error)
         for t in turns[:-1]:  # earlier turns only give context; long ones are cut
             t["content"] = t["content"][:MAX_MESSAGE_CHARS * 2]
         # Cloud Run puts the caller's address first in X-Forwarded-For.
@@ -372,7 +388,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(502, {"error": "Sorry, I lost my train of thought."})
         if not answer:
             return self._send(502, {"error": "Sorry, I lost my train of thought."})
-        self._send(200, {"answer": answer})
+        due = False
+        if who:
+            try:
+                due = accounts.add(who, turns[-1]["content"], answer)
+            except Exception as error:  # noqa: BLE001
+                log.warning("account write failed: %s", error)
+        self._send(200, {"answer": answer, "remember": due})
 
     def remember(self) -> None:
         """{"memory": notes, "messages": older turns} -> {"memory": updated notes}. Nothing is stored here:
@@ -391,8 +413,20 @@ class Handler(BaseHTTPRequestHandler):
             turns = [{"role": t.get("role"), "content": str(t.get("content") or "").strip()[:MAX_MESSAGE_CHARS * 2]}
                      for t in (sent.get("messages") or [])[-MAX_REMEMBER_TURNS:] if isinstance(t, dict)]
             turns = [t for t in turns if t["role"] in ("user", "assistant") and t["content"]]
+            token = sent.get("token")
         except (ValueError, AttributeError, TypeError):
             return self._send(400, {"error": "Unreadable."})
+        # Signed in: the notes and older turns are read from their account and the result is stored there.
+        who = accounts.user(token) if token else None
+        if token and not who:
+            return self._send(401, {"error": "Please sign in again."})
+        upto = 0
+        if who:
+            try:
+                memory, turns, upto = accounts.older(who)
+            except Exception as error:  # noqa: BLE001
+                log.warning("account read failed: %s", error)
+                return self._send(502, {"error": "Couldn't update memory."})
         if not turns:
             return self._send(200, {"memory": memory})
         visitor = (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip()
@@ -400,10 +434,43 @@ class Handler(BaseHTTPRequestHandler):
         if refusal:
             return self._send(429, {"error": refusal})
         try:
-            self._send(200, {"memory": remember(memory, turns)})
-        except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError) as error:
-            log.warning("memory call failed: %s", error)
+            notes = remember(memory, turns)
+            if who:
+                accounts.keep(who, notes, upto)
+            self._send(200, {"memory": notes})
+        except Exception as error:  # noqa: BLE001 - the model or Firestore failed
+            log.warning("memory update failed: %s", error)
             self._send(502, {"error": "Couldn't update memory."})
+
+    def account(self) -> None:
+        """/session {"token", "import"?} -> their saved chat; /forget {"token"} deletes it."""
+        if self.headers.get("Origin", "") not in ALLOWED_ORIGINS:
+            return self._send(403, {"error": "Not from Joi."})
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        if size <= 0 or size > 400_000:
+            return self._send(413, {"error": "Too large."})
+        try:
+            sent = json.loads(self.rfile.read(size).decode("utf-8"))
+            token, imported = sent.get("token"), sent.get("import")
+        except (ValueError, AttributeError):
+            return self._send(400, {"error": "Unreadable."})
+        if not accounts.enabled():
+            return self._send(404, {"error": "Sign-in is off."})
+        who = accounts.user(token)
+        if not who:
+            return self._send(401, {"error": "Please sign in again."})
+        try:
+            if self.path == "/forget":
+                accounts.forget(who)
+                return self._send(200, {"ok": True})
+            data = accounts.load(who, imported if isinstance(imported, dict) else None)
+        except Exception as error:  # noqa: BLE001
+            log.warning("account %s failed: %s", self.path, error)
+            return self._send(502, {"error": "Couldn't reach your saved chats."})
+        self._send(200, {"history": data["history"][-30:], "name": data["name"] or who["name"]})
 
     def speak(self) -> None:
         if self.headers.get("Origin", "") not in ALLOWED_ORIGINS:

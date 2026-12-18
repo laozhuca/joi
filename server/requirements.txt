@@ -1,0 +1,4 @@
+# Only for signed-in visitors (accounts.py); the rest of the server uses the standard library.
+google-cloud-firestore>=2.16
+google-auth>=2.29
+requests>=2.31
