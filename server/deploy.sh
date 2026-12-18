@@ -13,8 +13,9 @@
 #
 # Google sign-in (accounts.py) uses Firebase Auth and Firestore in this same
 # project: add Firebase to the project and turn on the Google provider in the
-# Firebase console first. This script makes the Firestore database (FIRESTORE_LOCATION,
-# default nam5) if there is none, and lets the service read and write it.
+# Firebase console first. This script makes Joi's own Firestore database
+# (FIRESTORE_DATABASE, default "joi"; FIRESTORE_LOCATION, default nam5) if there
+# is none, apart from the project's (default) database, and lets the service use it.
 set -euo pipefail
 
 PROJECT="${PROJECT:?Set PROJECT to the Google Cloud project to deploy to}"
@@ -35,9 +36,10 @@ if ${SETUP}; then
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com secretmanager.googleapis.com \
   firestore.googleapis.com --project="${PROJECT}" --quiet
 
-if ! gcloud firestore databases describe --database="(default)" --project="${PROJECT}" >/dev/null 2>&1; then
-  gcloud firestore databases create --location="${FIRESTORE_LOCATION:-nam5}" --type=firestore-native \
-    --project="${PROJECT}" --quiet
+DATABASE="${FIRESTORE_DATABASE:-joi}"
+if ! gcloud firestore databases describe --database="${DATABASE}" --project="${PROJECT}" >/dev/null 2>&1; then
+  gcloud firestore databases create --database="${DATABASE}" --location="${FIRESTORE_LOCATION:-nam5}" \
+    --type=firestore-native --project="${PROJECT}" --quiet
 fi
 
 if ! gcloud secrets describe "${SECRET}" --project="${PROJECT}" >/dev/null 2>&1; then
@@ -78,7 +80,7 @@ gcloud run deploy "${SERVICE}" --project="${PROJECT}" --region="${REGION}" --qui
   --source="${HERE}" --allow-unauthenticated \
   --max-instances=1 --concurrency=40 --cpu=1 --memory=512Mi --timeout=30 --cpu-boost \
   --set-secrets="${secrets}" \
-  --update-env-vars="^@^ALLOWED_ORIGINS=${ORIGINS}@FIREBASE_PROJECT=${PROJECT}@FISH_VOICE=${FISH_VOICE}@FISH_MODEL=${FISH_MODEL}" \
+  --update-env-vars="^@^ALLOWED_ORIGINS=${ORIGINS}@FIREBASE_PROJECT=${PROJECT}@FIRESTORE_DATABASE=${FIRESTORE_DATABASE:-joi}@FISH_VOICE=${FISH_VOICE}@FISH_MODEL=${FISH_MODEL}" \
   --remove-env-vars=SYSTEM_PROMPT
 
 url="$(gcloud run services describe "${SERVICE}" --project="${PROJECT}" --region="${REGION}" --format='value(status.url)')"
