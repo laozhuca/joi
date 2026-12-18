@@ -33,6 +33,10 @@ ALLOWED_ORIGINS = {o.strip() for o in os.getenv(
 MAX_MESSAGE_CHARS = int(os.getenv("MAX_MESSAGE_CHARS", "500"))
 # Joi remembers the last few turns of the conversation (sent by the page each time).
 MAX_TURNS = int(os.getenv("MAX_TURNS", "12"))
+# What Joi remembers about a visitor from earlier chats: notes the page keeps and sends back.
+MAX_MEMORY_CHARS = int(os.getenv("MAX_MEMORY_CHARS", "1500"))
+# Older turns condensed into those notes at a time (/remember).
+MAX_REMEMBER_TURNS = int(os.getenv("MAX_REMEMBER_TURNS", "40"))
 PER_VISITOR_PER_MINUTE = int(os.getenv("PER_VISITOR_PER_MINUTE", "10"))
 PER_VISITOR_PER_DAY = int(os.getenv("PER_VISITOR_PER_DAY", "300"))
 MAX_DAILY_REPLIES = int(os.getenv("MAX_DAILY_REPLIES", "5000"))
@@ -218,7 +222,7 @@ def place(zone: str) -> str:
     return zone.rsplit("/", 1)[1].replace("_", " ")
 
 
-def ask_model(turns: list[dict], zone: str = "", offset: int | None = None) -> str:
+def ask_model(turns: list[dict], zone: str = "", offset: int | None = None, memory: str = "") -> str:
     message = turns[-1]["content"]
     near = place(zone)
     context = when(zone, offset) + (
@@ -228,6 +232,9 @@ def ask_model(turns: list[dict], zone: str = "", offset: int | None = None) -> s
         context += " Web search results about the question are given below; use them for live facts, without links or citations."
     else:
         context += " You have no live data such as weather or news here; if a question needs it, say you can't look that up right now."
+    if memory:
+        context += (" What you remember about this person from your earlier conversations (use it naturally,"
+                    " as a friend would; don't recite it): " + memory)
     # The search is made from the question, so the place goes with it.
     asked = f"{message} (near {near})" if search and near else message
     body = {
@@ -251,6 +258,27 @@ def ask_model(turns: list[dict], zone: str = "", offset: int | None = None) -> s
     with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
         data = json.load(response)
     return clean(data["choices"][0]["message"].get("content") or "")
+
+
+def remember(memory: str, turns: list[dict]) -> str:
+    """Joi's notes about a visitor, updated with older chat turns that no longer fit in /reply."""
+    chat = "\n".join(f"{'Them' if t['role'] == 'user' else 'Joi'}: {t['content']}" for t in turns)
+    prompt = (
+        "You keep Joi's private memory notes about one person she chats with. Update the notes with anything "
+        "worth remembering from the new conversation: their name, what they like and dislike, people and pets in "
+        "their life, their work or studies, plans, worries, how they are feeling lately, running jokes, and things "
+        "Joi promised or asked about. Keep facts already in the notes unless the conversation corrects them. "
+        f"Write short plain sentences in the third person, at most {MAX_MEMORY_CHARS - 100} characters in all, "
+        "and nothing else. If there is nothing worth keeping, return the notes unchanged.\n\n"
+        f"Current notes:\n{memory or '(none yet)'}\n\nNew conversation:\n{chat}")
+    body = {"model": MODEL, "messages": [{"role": "user", "content": prompt}], "max_tokens": 500,
+            "temperature": 0.2, "reasoning": {"enabled": False}}
+    request = urllib.request.Request(OPENROUTER_URL, json.dumps(body).encode(), {
+        "Content-Type": "application/json", "Authorization": f"Bearer {OPENROUTER_API_KEY}", "X-Title": "Joi"})
+    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        data = json.load(response)
+    notes = " ".join((data["choices"][0]["message"].get("content") or "").split())
+    return notes[:MAX_MEMORY_CHARS] or memory
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -292,6 +320,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if self.path == "/speak":
             return self.speak()
+        if self.path == "/remember":
+            return self.remember()
         if self.path != "/reply":
             return self._send(404, {"error": "Not found."})
         if self.headers.get("Origin", "") not in ALLOWED_ORIGINS:
@@ -300,7 +330,7 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             size = 0
-        if size <= 0 or size > (MAX_MESSAGE_CHARS * 4 + 64) * MAX_TURNS + 256:
+        if size <= 0 or size > (MAX_MESSAGE_CHARS * 4 + 64) * MAX_TURNS + MAX_MEMORY_CHARS * 4 + 256:
             return self._send(413, {"error": "The message is too long."})
         try:
             raw = self.rfile.read(size).decode("utf-8")
@@ -320,6 +350,8 @@ class Handler(BaseHTTPRequestHandler):
             zone = re.sub(r"[^A-Za-z0-9_/+-]", "", str(sent.get("zone") or ""))[:64]
             offset = sent.get("offset")
             offset = int(offset) if isinstance(offset, (int, float)) and -16 * 60 <= offset <= 16 * 60 else None
+            # Joi's notes about this visitor, kept in their browser (see /remember)
+            memory = " ".join(str(sent.get("memory") or "").split())[:MAX_MEMORY_CHARS]
         except (ValueError, AttributeError):
             return self._send(400, {"error": "Unreadable message."})
         if not turns or turns[-1]["role"] != "user":
@@ -334,13 +366,44 @@ class Handler(BaseHTTPRequestHandler):
         if refusal:
             return self._send(429, {"error": refusal})
         try:
-            answer = ask_model(turns, zone, offset)
+            answer = ask_model(turns, zone, offset, memory)
         except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError) as error:
             log.warning("model call failed: %s", error)
             return self._send(502, {"error": "Sorry, I lost my train of thought."})
         if not answer:
             return self._send(502, {"error": "Sorry, I lost my train of thought."})
         self._send(200, {"answer": answer})
+
+    def remember(self) -> None:
+        """{"memory": notes, "messages": older turns} -> {"memory": updated notes}. Nothing is stored here:
+        the notes live in the visitor's browser and come back with each /reply."""
+        if self.headers.get("Origin", "") not in ALLOWED_ORIGINS:
+            return self._send(403, {"error": "Not from Joi."})
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        if size <= 0 or size > (MAX_MESSAGE_CHARS * 8 + 64) * MAX_REMEMBER_TURNS + MAX_MEMORY_CHARS * 4 + 256:
+            return self._send(413, {"error": "Too much to remember at once."})
+        try:
+            sent = json.loads(self.rfile.read(size).decode("utf-8"))
+            memory = " ".join(str(sent.get("memory") or "").split())[:MAX_MEMORY_CHARS]
+            turns = [{"role": t.get("role"), "content": str(t.get("content") or "").strip()[:MAX_MESSAGE_CHARS * 2]}
+                     for t in (sent.get("messages") or [])[-MAX_REMEMBER_TURNS:] if isinstance(t, dict)]
+            turns = [t for t in turns if t["role"] in ("user", "assistant") and t["content"]]
+        except (ValueError, AttributeError, TypeError):
+            return self._send(400, {"error": "Unreadable."})
+        if not turns:
+            return self._send(200, {"memory": memory})
+        visitor = (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip()
+        refusal = limits.allow(visitor)
+        if refusal:
+            return self._send(429, {"error": refusal})
+        try:
+            self._send(200, {"memory": remember(memory, turns)})
+        except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError) as error:
+            log.warning("memory call failed: %s", error)
+            self._send(502, {"error": "Couldn't update memory."})
 
     def speak(self) -> None:
         if self.headers.get("Origin", "") not in ALLOWED_ORIGINS:
