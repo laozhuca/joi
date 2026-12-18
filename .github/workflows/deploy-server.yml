@@ -1,0 +1,52 @@
+# Deploys Joi's reply server (server/) to Cloud Run whenever it changes on main.
+# Signs in to Google Cloud with Workload Identity Federation (no stored keys),
+# set up once with server/setup-cicd.sh. Needs the repository variables
+# GCP_PROJECT and GCP_PROJECT_NUMBER; until they are set, it does nothing.
+name: Deploy reply server
+
+on:
+  push:
+    branches: [main]
+    paths: ['server/**', '.github/workflows/deploy-server.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write   # lets GitHub hand Google a short-lived sign-in token
+
+concurrency:
+  group: deploy-server
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: vars.GCP_PROJECT != '' && vars.GCP_PROJECT_NUMBER != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Server checks
+        run: |
+          python3 -m py_compile server/joi.py server/accounts.py
+          bash -n server/deploy.sh
+
+      - uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ vars.GCP_PROJECT }}
+          workload_identity_provider: projects/${{ vars.GCP_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/github/providers/joi-repo
+          service_account: joi-deployer@${{ vars.GCP_PROJECT }}.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy
+        env:
+          PROJECT: ${{ vars.GCP_PROJECT }}
+          PROJECT_NUMBER: ${{ vars.GCP_PROJECT_NUMBER }}
+        run: server/deploy.sh
+
+      - name: Health check
+        run: |
+          url="$(gcloud run services describe joi-oracle --project='${{ vars.GCP_PROJECT }}' --region=us-central1 --format='value(status.url)')"
+          for i in 1 2 3 4 5; do curl -fsS "$url/health" && exit 0; sleep 5; done
+          exit 1

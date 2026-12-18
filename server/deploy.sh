@@ -26,7 +26,12 @@ FISH_VOICE="${FISH_VOICE:-df5c6c19dca944918dcbd6f1368fd02f}"
 FISH_MODEL="${FISH_MODEL:-s3-pro-free}"
 ORIGINS="${ALLOWED_ORIGINS:-https://laozhuca.github.io}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# On GitHub Actions (CI=true, see .github/workflows/deploy-server.yml) the one-time
+# setup below is skipped: it needs owner rights, and it was done by the first run
+# from Cloud Shell. Only the build and deploy run there.
+SETUP=true; [ "${CI:-}" = true ] && SETUP=false
 
+if ${SETUP}; then
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com secretmanager.googleapis.com \
   firestore.googleapis.com --project="${PROJECT}" --quiet
 
@@ -46,22 +51,25 @@ if ! gcloud secrets describe "${FISH_SECRET}" --project="${PROJECT}" >/dev/null 
     printf '%s' "${key}" | gcloud secrets create "${FISH_SECRET}" --project="${PROJECT}" --data-file=- --quiet
   fi
 fi
+fi
 secrets="OPENROUTER_API_KEY=${SECRET}:latest"
 
 # Cloud Run runs as the project's default compute account unless told otherwise.
-number="$(gcloud projects describe "${PROJECT}" --format='value(projectNumber)')"
+number="${PROJECT_NUMBER:-$(gcloud projects describe "${PROJECT}" --format='value(projectNumber)')}"
 for s in "${SECRET}" "${FISH_SECRET}"; do
   gcloud secrets describe "${s}" --project="${PROJECT}" >/dev/null 2>&1 || continue
-  gcloud secrets add-iam-policy-binding "${s}" --project="${PROJECT}" --quiet \
+  ${SETUP} && gcloud secrets add-iam-policy-binding "${s}" --project="${PROJECT}" --quiet \
     --member="serviceAccount:${number}-compute@developer.gserviceaccount.com" \
     --role=roles/secretmanager.secretAccessor >/dev/null
   [ "${s}" = "${FISH_SECRET}" ] && secrets="${secrets},FISH_API_KEY=${FISH_SECRET}:latest"
 done
 
 # Signed-in visitors' chats live in Firestore.
+if ${SETUP}; then
 gcloud projects add-iam-policy-binding "${PROJECT}" --quiet --condition=None \
   --member="serviceAccount:${number}-compute@developer.gserviceaccount.com" \
   --role=roles/datastore.user >/dev/null
+fi
 
 # The voice comes from server/voice.txt on GitHub (see joi.py); an old SYSTEM_PROMPT
 # setting on the service is removed, as it is no longer read. One instance, so the in-memory limits count every request. It scales to zero
