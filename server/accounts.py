@@ -3,7 +3,7 @@ with Joi kept in Firestore, so she remembers them on any device.
 
 Off unless FIREBASE_PROJECT is set (deploy.sh sets it to the Cloud Run project);
 then the page's Firebase ID tokens are checked here and the chat is stored in
-Firestore, in a database of Joi's own (FIRESTORE_DATABASE, default "joi"), so it
+Firestore, in a database of Joi's own (FIRESTORE_DATABASE, default "joi-chat"), so it
 never touches other apps' data in the project's (default) database. Its
 users/{uid} document holds:
 
@@ -26,7 +26,7 @@ import time
 from collections import defaultdict
 
 PROJECT = os.getenv("FIREBASE_PROJECT", "")
-DATABASE = os.getenv("FIRESTORE_DATABASE", "joi")
+DATABASE = os.getenv("FIRESTORE_DATABASE", "joi-chat")
 KEEP_TURNS = int(os.getenv("KEEP_TURNS", "200"))
 # Turns sent to the model with each reply, and how many more pile up before they
 # are condensed into memory.
