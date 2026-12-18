@@ -38,6 +38,8 @@ Open http://localhost:3000 in Chrome or Edge. On localhost the page asks the rep
 1. **Joi's reply server**, `server/joi.py`, copied from Navigator's. It sends the last 12 turns of the conversation, plus the visitor's time zone, to DeepSeek V4 Flash on OpenRouter. Questions that need live facts (weather, news, prices) get a 3-result OpenRouter web search, which costs extra per search; set `WEB_SEARCH=off` to turn it off. The server uses only the Python standard library and holds the OpenRouter key. It answers only `https://laozhuca.github.io`, allows each visitor 10 messages a minute and 300 a day, and stops after 5,000 replies a day. Messages are not logged.
 2. **The in-browser model**, `public/model.js`, copied from Navigator's. If the server can't be reached, the page loads Transformers.js and SmolLM2 into the browser. It is slower and much simpler, but needs no server at all.
 
+The server can also speak for Joi through Fish Audio (`POST /speak`). It returns the audio of one sentence and the time of every word, for lip sync. This is on when `FISH_API_KEY` is set (`deploy.sh` asks for it and stores it as the `JOI_FISH_KEY` secret). `FISH_VOICE` picks the voice and `FISH_MODEL` the model (default `s3-pro-free`). Each visitor may have 40 sentences a minute and 1,000 a day, and the server says at most 15,000 a day. [Joi 2](https://github.com/laozhuca/joi2) uses it.
+
 Joi's personality is `server/voice.txt`. The server re-reads it from GitHub (`main`) every 5 minutes, so a change to that file reaches the live server within about 10 minutes, with no deploy.
 
 ### Deploying the reply server

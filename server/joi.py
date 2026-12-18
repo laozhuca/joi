@@ -13,6 +13,7 @@ Uses only the standard library, so the container needs nothing installed.
 """
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -40,6 +41,16 @@ TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "20"))
 # which costs extra per search; WEB_SEARCH=off turns it off. Other questions are answered as before.
 WEB_SEARCH = os.getenv("WEB_SEARCH", "on").lower() not in ("off", "0", "false", "no")
 WEB_RESULTS = int(os.getenv("WEB_RESULTS", "3"))
+# Joi's voice from Fish Audio (POST /speak): the audio of one sentence and the time of every word,
+# for lip sync. Off unless FISH_API_KEY is set; the page then uses its own voices.
+FISH_URL = os.getenv("FISH_URL", "https://api.fish.audio/v1/tts/stream/with-timestamp")
+FISH_API_KEY = os.getenv("FISH_API_KEY", "")
+FISH_MODEL = os.getenv("FISH_MODEL", "s3-pro-free")
+FISH_VOICE = os.getenv("FISH_VOICE", "98655a12fa944e26b274c535e5e03842")
+MAX_SPEAK_CHARS = int(os.getenv("MAX_SPEAK_CHARS", "300"))
+SPEAK_PER_VISITOR_PER_MINUTE = int(os.getenv("SPEAK_PER_VISITOR_PER_MINUTE", "40"))
+SPEAK_PER_VISITOR_PER_DAY = int(os.getenv("SPEAK_PER_VISITOR_PER_DAY", "1000"))
+MAX_DAILY_SPEECH = int(os.getenv("MAX_DAILY_SPEECH", "15000"))
 
 # Used until the voice is fetched from GitHub (below), or if it never can be. Keep it like server/voice.txt.
 DEFAULT_SYSTEM = """You are Joi, a warm, witty and curious companion who talks with people by voice, through a 3D avatar of a young woman.
@@ -106,7 +117,8 @@ log = logging.getLogger("joi")
 class Limits:
     """Per-visitor and whole-server counts for the current UTC day."""
 
-    def __init__(self) -> None:
+    def __init__(self, per_minute: int | None = None, per_day: int | None = None, daily: int | None = None) -> None:
+        self.per_minute, self.per_day, self.max_daily = per_minute, per_day, daily
         self.lock = threading.Lock()
         self.day = ""
         self.total = 0
@@ -122,14 +134,14 @@ class Limits:
                 self.day, self.total = day, 0
                 self.daily.clear()
                 self.recent.clear()
-            if self.total >= MAX_DAILY_REPLIES:
+            if self.total >= (self.max_daily or MAX_DAILY_REPLIES):
                 return "I've talked so much today that I need a rest. Come back tomorrow?"
-            if self.daily[visitor] >= PER_VISITOR_PER_DAY:
+            if self.daily[visitor] >= (self.per_day or PER_VISITOR_PER_DAY):
                 return "We've talked a lot today! Let's pick this up again tomorrow."
             recent = self.recent[visitor]
             while recent and now - recent[0] > 60:
                 recent.popleft()
-            if len(recent) >= PER_VISITOR_PER_MINUTE:
+            if len(recent) >= (self.per_minute or PER_VISITOR_PER_MINUTE):
                 return "Slow down a little, I can barely keep up! Ask me again in a moment."
             recent.append(now)
             self.daily[visitor] += 1
@@ -138,6 +150,31 @@ class Limits:
 
 
 limits = Limits()
+speech_limits = Limits(SPEAK_PER_VISITOR_PER_MINUTE, SPEAK_PER_VISITOR_PER_DAY, MAX_DAILY_SPEECH)
+
+
+def speak(text: str) -> dict:
+    """One sentence in Joi's Fish Audio voice: {"audio": base64 MP3, "words": [[word, start, end], ...]}."""
+    body = json.dumps({"text": text, "reference_id": FISH_VOICE, "format": "mp3", "latency": "balanced"}).encode()
+    request = urllib.request.Request(FISH_URL, data=body, method="POST", headers={
+        "Authorization": f"Bearer {FISH_API_KEY}", "Content-Type": "application/json", "model": FISH_MODEL})
+    audio, alignments = [], {}
+    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        # Server-sent events: each carries an audio chunk and the latest word timings of its text chunk.
+        for line in response:
+            line = line.decode("utf-8", "replace").strip()
+            if not line.startswith("data:"):
+                continue
+            event = json.loads(line[5:].strip())
+            if event.get("audio_base64"):
+                audio.append(event["audio_base64"])
+            if event.get("alignment"):
+                alignments[event.get("chunk_seq", 0)] = (event.get("chunk_audio_offset_sec") or 0, event["alignment"])
+    words = [[w["text"], round(w["start"] + offset, 3), round(w["end"] + offset, 3)]
+             for _, (offset, a) in sorted(alignments.items()) for w in a.get("segments") or []]
+    # The chunks are base64 of consecutive bytes: join the bytes, not the text.
+    joined = b"".join(base64.b64decode(chunk) for chunk in audio)
+    return {"audio": base64.b64encode(joined).decode(), "words": words}
 
 
 def clean(text: str) -> str:
@@ -247,11 +284,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         # The page calls this on open to wake the server; it is free and unlimited.
         if self.path == "/health":
-            self._send(200, {"ok": True})
+            self._send(200, {"ok": True, "speech": bool(FISH_API_KEY)})
         else:
             self._send(404, {"error": "Not found."})
 
     def do_POST(self) -> None:
+        if self.path == "/speak":
+            return self.speak()
         if self.path != "/reply":
             return self._send(404, {"error": "Not found."})
         if self.headers.get("Origin", "") not in ALLOWED_ORIGINS:
@@ -302,6 +341,37 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(502, {"error": "Sorry, I lost my train of thought."})
         self._send(200, {"answer": answer})
 
+    def speak(self) -> None:
+        if self.headers.get("Origin", "") not in ALLOWED_ORIGINS:
+            return self._send(403, {"error": "Not from Joi."})
+        if not FISH_API_KEY:
+            return self._send(404, {"error": "No voice here."})
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        if size <= 0 or size > MAX_SPEAK_CHARS * 4 + 64:
+            return self._send(413, {"error": "Too long to say at once."})
+        try:
+            raw = self.rfile.read(size).decode("utf-8")
+            text = json.loads(raw).get("text") if raw.lstrip().startswith("{") else raw
+            text = " ".join(str(text or "").split())
+        except (ValueError, AttributeError):
+            return self._send(400, {"error": "Unreadable text."})
+        if not text:
+            return self._send(400, {"error": "Nothing to say."})
+        if len(text) > MAX_SPEAK_CHARS:
+            return self._send(413, {"error": "Too long to say at once."})
+        visitor = (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip()
+        refusal = speech_limits.allow(visitor)
+        if refusal:
+            return self._send(429, {"error": refusal})
+        try:
+            self._send(200, speak(text))
+        except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as error:
+            log.warning("voice call failed: %s", error)
+            self._send(502, {"error": "Joi's voice is unavailable."})
+
     def log_message(self, fmt: str, *args) -> None:
         # Request lines only; messages themselves are never logged.
         log.info("%s %s", self.address_string(), fmt % args)
@@ -315,7 +385,8 @@ def main() -> None:
     if VOICE_URL:
         voice.busy = True
         voice.fetch()
-    log.info("listening on %s for %s, model %s, %s voice", port, ", ".join(sorted(ALLOWED_ORIGINS)), MODEL, voice.source)
+    log.info("listening on %s for %s, model %s, %s voice, speech %s", port, ", ".join(sorted(ALLOWED_ORIGINS)), MODEL,
+             voice.source, f"Fish Audio {FISH_MODEL}" if FISH_API_KEY else "off")
     ThreadingHTTPServer(("", port), Handler).serve_forever()
 
 
