@@ -153,9 +153,10 @@ limits = Limits()
 speech_limits = Limits(SPEAK_PER_VISITOR_PER_MINUTE, SPEAK_PER_VISITOR_PER_DAY, MAX_DAILY_SPEECH)
 
 
-def speak(text: str) -> dict:
-    """One sentence in Joi's Fish Audio voice: {"audio": base64 MP3, "words": [[word, start, end], ...]}."""
-    body = json.dumps({"text": text, "reference_id": FISH_VOICE, "format": "mp3", "latency": "balanced"}).encode()
+def speak(text: str, voice_id: str = "") -> dict:
+    """One sentence in Joi's Fish Audio voice: {"audio": base64 MP3, "words": [[word, start, end], ...]}.
+    voice_id is a Fish Audio voice the visitor chose on the page; FISH_VOICE when none."""
+    body = json.dumps({"text": text, "reference_id": voice_id or FISH_VOICE, "format": "mp3", "latency": "balanced"}).encode()
     request = urllib.request.Request(FISH_URL, data=body, method="POST", headers={
         "Authorization": f"Bearer {FISH_API_KEY}", "Content-Type": "application/json", "model": FISH_MODEL})
     audio, alignments = [], {}
@@ -350,12 +351,15 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             size = 0
-        if size <= 0 or size > MAX_SPEAK_CHARS * 4 + 64:
+        if size <= 0 or size > MAX_SPEAK_CHARS * 4 + 128:
             return self._send(413, {"error": "Too long to say at once."})
         try:
             raw = self.rfile.read(size).decode("utf-8")
-            text = json.loads(raw).get("text") if raw.lstrip().startswith("{") else raw
-            text = " ".join(str(text or "").split())
+            sent = json.loads(raw) if raw.lstrip().startswith("{") else {"text": raw}
+            text = " ".join(str(sent.get("text") or "").split())
+            # A Fish Audio voice id (32 hex digits) chosen on the page; anything else means the default.
+            voice_id = str(sent.get("voice") or "")
+            voice_id = voice_id if re.fullmatch(r"[0-9a-f]{32}", voice_id) else ""
         except (ValueError, AttributeError):
             return self._send(400, {"error": "Unreadable text."})
         if not text:
@@ -367,8 +371,8 @@ class Handler(BaseHTTPRequestHandler):
         if refusal:
             return self._send(429, {"error": refusal})
         try:
-            self._send(200, speak(text))
-        except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as error:
+            self._send(200, speak(text, voice_id))
+        except (urllib.error.URLError, TimeoutError, KeyError, ValueError, AttributeError) as error:
             log.warning("voice call failed: %s", error)
             self._send(502, {"error": "Joi's voice is unavailable."})
 
