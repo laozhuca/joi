@@ -1,0 +1,26 @@
+{
+ "about": "The teeth setup for the frontal, symmetrical model (front2-head.glb), as the teeth page starts it: her head's setup refitted to this model's teeth with the denture centred and straight. Same fields as teeth-setup.json; her middle is x = 0 (centreX).",
+ "teeth": {
+  "x": 0,
+  "y": 452.3,
+  "z": 112.5,
+  "tilt": 27.8,
+  "turn": 0,
+  "roll": 0,
+  "size": 92,
+  "width": 108.5,
+  "depth": 115
+ },
+ "lower": {
+  "x": 0,
+  "y": 2.8,
+  "z": -2.4
+ },
+ "hinge": {
+  "y": 479.8,
+  "z": -0.5,
+  "halfWidth": 62
+ },
+ "openDeg": 12,
+ "centreX": 0
+}
