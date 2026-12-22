@@ -63,22 +63,55 @@ for f in range(N + 1):
         if pb.name in last: q.make_compatible(last[pb.name]); pb.rotation_quaternion = q
         last[pb.name] = q
         pb.keyframe_insert('rotation_quaternion', frame=f)
-# hair: a damped spring hanging from the head, solved as one seamless loop
-head = []
-for f in range(N):
-    sc.frame_set(f); head.append((arm.matrix_world @ pose['Head'].head).z)
-def spring(hz, damping):   # hair height relative to the head, scaled to -1..1
-    w = 2 * np.pi * np.fft.rfftfreq(N, 1 / 30); w0 = 2 * np.pi * hz
-    y = np.fft.irfft(np.fft.rfft(head) * w ** 2 / (w0 ** 2 - w ** 2 + 2j * damping * w0 * w), N)
-    return y / (np.abs(y).max() + 1e-9)
-for o in meshes:
-    keys = o.data.shape_keys.key_blocks
-    for prefix, y in (('Hair', spring(3.2, .28)), ('HairTip', spring(2.5, .22))):
-        if prefix + 'Lift' not in keys: continue
+# hair: each chain of hair bones is a three-joint pendulum in its own vertical plane, driven by the head.
+# A joint angle swings the strand out (+) or in (-). Moving down, the air lifts the hair out; accelerating up
+# (landing, take-off) presses it down and in; it cannot go far inward because the head and neck are there.
+chains = sorted({int(b.name[4:].split('_')[0]) for b in bones if b.name.startswith('Hair')})
+if chains:
+    head = []
+    for f in range(N):
+        sc.frame_set(f); head.append((arm.matrix_world @ pose['Head'].head).z)
+    spec = np.fft.rfft(head); spec[6:] = 0                     # drop the jitter of the foot planting
+    w = 2 * np.pi * np.fft.rfftfreq(N, 1 / 30); SUB = 16
+    fine = lambda s: np.interp(np.arange(N * SUB) / SUB, np.arange(N + 1), np.append(np.fft.irfft(s, N), np.fft.irfft(s, N)[0]))
+    vel, acc = fine(1j * w * spec), fine(-w ** 2 * spec)
+    dt = 1 / 30 / SUB
+    rng = np.random.default_rng(3)
+    angles = {}
+    for c in chains:
+        phi = -math.pi + 2 * math.pi * c / len(chains)
+        front = max(0, math.cos(phi)) ** 2                    # the fringe barely moves
+        side = abs(math.sin(phi))
+        hz = np.array((3.4, 2.8, 2.3)) * rng.uniform(.9, 1.1)  # tips are looser, so they trail
+        zeta, w0 = .22, 2 * np.pi * hz
+        th, om, rec = np.zeros(3), np.zeros(3), np.zeros((N * SUB, 3))
+        for cycle in range(8):                                 # run until the loop repeats itself
+            for i in range(N * SUB):
+                drive = -(9 * vel[i] + 1.9 * acc[i] * .35) / .06
+                last_ = 0
+                for k in range(3):
+                    a = -w0[k] ** 2 * th[k] - 2 * zeta * w0[k] * om[k] + drive * (.6, .85, 1.1)[k] - .35 * last_
+                    om[k] += a * dt; th[k] += om[k] * dt; last_ = a
+                    floor = -(.05, .08, .11)[k]                   # soft contact with the head and neck
+                    if th[k] < floor: om[k] += (900 * (floor - th[k]) - 14 * min(om[k], 0)) * dt
+                rec[i] = th
+        lagged = np.stack([np.roll(rec[::SUB, k], (2, 3, 4)[k]) for k in range(3)], 1)   # the flare comes on landing
+        angles[c] = lagged * (1 - .8 * front) * (.75 + .25 * side)
+    peak = max(np.abs(a.sum(1)).max() for a in angles.values())
+    gain = math.radians(27) / peak                              # widest swing of a tip, as in the reference video
+    for c in chains:
+        phi = -math.pi + 2 * math.pi * c / len(chains)
+        axis = Vector((math.sin(phi), -math.cos(phi), 0)).cross(Vector((0, 0, 1)))  # positive angle = outwards and up
         for f in range(N + 1):
-            v = float(y[f % N])
-            for name, value in ((prefix + 'Lift', v), (prefix + 'Flare', max(-v, 0) + .5 * max(v, 0))):
-                keys[name].value = value; keys[name].keyframe_insert('value', frame=f)
+            above = Matrix.Identity(3); total = 0
+            for k in range(3):
+                name = f'Hair{c}_{k}'; total += float(angles[c][f % N, k]) * gain
+                R = Matrix.Rotation(total, 3, axis)
+                rest = bones[name].matrix_local.to_3x3()
+                q = (rest.inverted() @ above.inverted() @ R @ rest).to_quaternion()
+                pose[name].rotation_mode = 'QUATERNION'; pose[name].rotation_quaternion = q
+                pose[name].keyframe_insert('rotation_quaternion', frame=f)
+                above = R
 sc.frame_set(0)
 bpy.ops.wm.save_as_mainfile(filepath=D + NAME + '.blend')
 bpy.ops.export_scene.gltf(filepath=D + NAME + '.glb', export_animation_mode='ACTIVE_ACTIONS', export_force_sampling=True)
