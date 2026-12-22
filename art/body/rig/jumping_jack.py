@@ -63,6 +63,22 @@ for f in range(N + 1):
         if pb.name in last: q.make_compatible(last[pb.name]); pb.rotation_quaternion = q
         last[pb.name] = q
         pb.keyframe_insert('rotation_quaternion', frame=f)
+# hair: a damped spring hanging from the head, solved as one seamless loop
+head = []
+for f in range(N):
+    sc.frame_set(f); head.append((arm.matrix_world @ pose['Head'].head).z)
+def spring(hz, damping):   # hair height relative to the head, scaled to -1..1
+    w = 2 * np.pi * np.fft.rfftfreq(N, 1 / 30); w0 = 2 * np.pi * hz
+    y = np.fft.irfft(np.fft.rfft(head) * w ** 2 / (w0 ** 2 - w ** 2 + 2j * damping * w0 * w), N)
+    return y / (np.abs(y).max() + 1e-9)
+for o in meshes:
+    keys = o.data.shape_keys.key_blocks
+    for prefix, y in (('Hair', spring(3.2, .28)), ('HairTip', spring(2.5, .22))):
+        if prefix + 'Lift' not in keys: continue
+        for f in range(N + 1):
+            v = float(y[f % N])
+            for name, value in ((prefix + 'Lift', v), (prefix + 'Flare', max(-v, 0) + .5 * max(v, 0))):
+                keys[name].value = value; keys[name].keyframe_insert('value', frame=f)
 sc.frame_set(0)
 bpy.ops.wm.save_as_mainfile(filepath=D + NAME + '.blend')
 bpy.ops.export_scene.gltf(filepath=D + NAME + '.glb', export_animation_mode='ACTIVE_ACTIONS', export_force_sampling=True)

@@ -132,4 +132,5 @@ for n, i in col.items():
 mesh.parent = arm; mesh.modifiers.new('Armature', 'ARMATURE').object = arm
 exec(open(D + 'refine_mesh.py').read())
 exec(open(D + 'shoulders.py').read())
+exec(open(D + 'hair.py').read())
 bpy.ops.wm.save_as_mainfile(filepath=D + 'joi-gem-rigged.blend')
