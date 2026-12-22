@@ -50,13 +50,32 @@ names = [b[0] for b in BONES]; col = {m: i for i, m in enumerate(names)}; W = np
 def along(a, b):
     a, b = np.array(a), np.array(b); d = b - a
     t = np.clip((V - a) @ d / (d @ d), 0, 1); return t, np.linalg.norm(V - a - t[:, None]*d, axis=1)
-# arms: beyond the gap between arm and body; bands measured along the arm itself
-BOUND = ([-.2, 0, .1, .2, .3, .4, .47, .52], [.30, .30, .32, .27, .20, .16, .135, .135])
+# arms: where the mesh is separate from the body it is all arm or all body; the armpit and shoulder
+# between them get smooth (harmonic) weights, with the chest locked to the torso so it cannot dent
+from scipy.sparse import coo_matrix, diags
+from scipy.sparse.linalg import spsolve
+from scipy.sparse.csgraph import connected_components
+P = np.zeros((nw, 3)); P[weld] = V; px, py, pz = P.T
+A = coo_matrix((np.ones(len(I)), (I, K)), (nw, nw)).tocsr(); A.data[:] = 1
+Lap = diags(np.asarray(A.sum(1)).ravel()) - A
+for cut in np.arange(.50, .20, -.01):
+    keep = pz < cut; e = E[keep[E[:, 0]] & keep[E[:, 1]]]
+    lab = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), (nw, nw)), directed=False)[1]
+    torso = lab == lab[np.argmin(np.where(keep, np.abs(px) + np.abs(pz - .1), 9))]
+    ends = {S: lab[np.argmin(np.linalg.norm(P - np.array(J[S+'Hand']), axis=1))] for S in ('Right', 'Left')}
+    if not any(torso[lab == c].any() for c in ends.values()): break
+print('arms separate below', round(float(cut), 2))
+chest = (pz < .545) & (pz > .2) & (py < -.025) & (np.abs(px + .005) < .14)
 armw = {}
 for S, sgn in (('Right', -1), ('Left', 1)):
-    low = smooth(-.008, .008, x*sgn - np.interp(z, *BOUND)) * (z < .50) * (z > -.2)
-    up = smooth(-.03, .04, x*sgn - np.interp(z, [.50, .56, .62], [.135, .125, .15])) * (z >= .50) * (z < .62)
-    armw[S] = np.maximum(low, up)
+    p0, p2 = np.array(J[S+'Arm']), np.array(J[S+'Hand']); d1 = (p2 - p0) / np.linalg.norm(p2 - p0)
+    t = (P - p0) @ d1; off = np.linalg.norm(P - p0 - t[:, None]*d1, axis=1)
+    one = ((lab == ends[S]) & (pz < cut) & (t > .06)) | ((t > .11) & (off < .045))
+    zero = ~one & ((torso & (pz < cut)) | (px*sgn < .085) | (pz > .63) | chest | (pz < -.2))
+    free = ~one & ~zero
+    h = one.astype(float)
+    h[free] = spsolve(Lap[free][:, free].tocsc() + diags(np.full(free.sum(), 1e-9)), -(Lap[free][:, one] @ np.ones(one.sum())))
+    armw[S] = np.clip(h, 0, 1)[weld]
 armall = armw['Right'] + armw['Left']
 head = smooth(.645, .70, z)
 head = np.where((z > .60) & (np.abs(x + .012) > .075), smooth(.60, .66, z), head)   # hair hanging beside the neck
