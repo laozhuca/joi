@@ -76,6 +76,22 @@ def blades(s, k):
     return back * (raised + k * (raised - blade(.075, 1.268, 0)))
 
 exec(open(D + 'fit_down.py').read())
+def trapezius(p, s, lift):
+    """Height to add between neck and raised arm: the muscle there bunches up, where bone weights leave a hollow."""
+    x, y, z = p[:, 0] * s, p[:, 1], p[:, 2]
+    body = (Ww[:, col['Head']] < .3) & (z > 1.2) & (z < 1.55)
+    xs = np.arange(.02, .175, .01)
+    top = np.array([z[body & (np.abs(x - a) < .008) & (np.abs(y - .025) < .045)].max() for a in xs])
+    x0, x1 = .035, .14
+    rise = .042 * (lift / 80) ** 1.5                                     # where the line meets the arm, above the neck
+    line = np.interp(x0, xs, top) + rise * np.clip((xs - x0) / (x1 - x0), 0, 1) ** 1.8
+    gap = np.where((xs > x0) & (xs < x1), np.maximum(line - top, 0), 0)
+    depth = np.interp(x, xs, top) - z
+    d = np.interp(x, xs, gap) * smooth(.085, .02, depth) * smooth(.095, .045, np.abs(y - .025)) * body * (x > 0)
+    for _ in range(30):
+        m_ = np.zeros(n); np.add.at(m_, I, d[K]); d = d + .5 * (m_ / degree[:, 0] - d)
+    return d * 1.02
+
 mesh.shape_key_add(name='Basis', from_mix=False)
 for lift in LIFTS:
     A, lbs = pose_side(lift)
@@ -91,6 +107,7 @@ for lift in LIFTS:
             d = np.zeros((n, 3)); d[weld] = up_delta * k
             p = lbs + np.einsum('vij,vj->vi', A, d)
         p += normals(p) * blades(s, k)[:, None]
+        if lift > 0: p[:, 2] += trapezius(p, s, lift)
         if lift < 0:
             fitted = fit_down(p, s, free)
             p = fitted if lift == LIFTS[0] else p + .5 * (fitted - p)
