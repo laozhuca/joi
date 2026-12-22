@@ -17,9 +17,15 @@ for _ in range(6):   # fill pinholes and soften the border
     m_ = np.zeros(n); np.add.at(m_, I, hw[K]); m_ /= degree[:, 0]
     hw = np.where(m_ > .65, np.maximum(hw, m_), .5 * hw + .5 * np.minimum(hw * 1.5 + .1, m_))
 hw = hw[weld]
+ear = (np.abs(np.abs(x) - .075) < .026) & (np.abs(y - .005) < .032) & (np.abs(z - 1.553) < .042) & (sat > .075)
+ew = np.zeros(n); np.maximum.at(ew, weld, ear.astype(float))
+for _ in range(2):
+    m_ = np.zeros(n); np.add.at(m_, I, ew[K]); ew = np.maximum(ew, m_ / degree[:, 0])
+hw *= 1 - np.minimum(1, ew[weld] * 1.5)                                    # the ears stay on the head
+print('ear vertices pinned', int(ear.sum()))
 print('hair vertices', int((hw > .3).sum()))
 
-CHAINS, JOINTS = 14, (1.625, 1.575, 1.525, 1.465)
+CHAINS, JOINTS = 14, (1.662, 1.605, 1.54, 1.465)    # the top joint is near the crown
 phi = np.arctan2(x, -(y - .015))                 # 0 = front, +-pi = back
 radius = np.hypot(x, y - .015)
 def surface(angle, height):
@@ -37,7 +43,7 @@ bpy.ops.object.mode_set(mode='OBJECT')
 
 # weights: a tent across neighbouring chains, smooth hand-over from the head down the three bones
 turn_ = (phi + np.pi) / (2 * np.pi) * CHAINS
-below = [smooth(h + .028, h - .028, z) for h in JOINTS[:3]]       # how far under each joint
+below = [smooth(h + .032, h - .032, z) for h in JOINTS[:3]]       # how far under each joint
 share = [1 - below[0], below[0] * (1 - below[1]), below[1] * (1 - below[2]), below[2]]
 new = {}
 for c in range(CHAINS):

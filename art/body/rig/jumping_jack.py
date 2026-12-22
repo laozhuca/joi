@@ -95,23 +95,34 @@ if chains:
                     floor = -(.05, .08, .11)[k]                   # soft contact with the head and neck
                     if th[k] < floor: om[k] += (900 * (floor - th[k]) - 14 * min(om[k], 0)) * dt
                 rec[i] = th
-        lagged = np.stack([np.roll(rec[::SUB, k], (2, 3, 4)[k]) for k in range(3)], 1)   # the flare comes on landing
-        angles[c] = lagged * (1 - .8 * front) * (.75 + .25 * side)
-    peak = max(np.abs(a.sum(1)).max() for a in angles.values())
-    gain = math.radians(27) / peak                              # widest swing of a tip, as in the reference video
+        angles[c] = np.stack([np.roll(rec[::SUB, k], (2, 3, 4)[k]) for k in range(3)], 1)   # the flare comes on landing
+    lo = min(a.min() for a in angles.values()); hi = max(a.max() for a in angles.values())
     for c in chains:
         phi = -math.pi + 2 * math.pi * c / len(chains)
-        axis = Vector((math.sin(phi), -math.cos(phi), 0)).cross(Vector((0, 0, 1)))  # positive angle = outwards and up
+        out = Vector((math.sin(phi), -math.cos(phi), 0))
+        axis = out.cross(Vector((0, 0, 1)))                    # positive angle = outwards and up
+        front, side = max(0, math.cos(phi)) ** 2, abs(math.sin(phi))
+        mine = 1 if out.x >= 0 else .82                        # the two sides never move quite alike
+        late = 0 if out.x >= 0 else 1
+        flare = np.clip((angles[c] - lo) / (hi - lo), 0, 1) ** 1.4     # 0 narrow (in the air) .. 1 wide (landing)
+        flare = np.roll(flare, late, axis=0)
+        size = (.6 + .4 * side) * (1 - .75 * front) * mine
+        swing = (-np.array((6., 13., 18.)) + np.array((47., 37., 30.)) * flare) * size          # degrees per joint
+        lift = .030 * np.roll(flare[:, 0], 1) * (1 - .8 * front) * mine                       # off the neck, metres
         for f in range(N + 1):
-            above = Matrix.Identity(3); total = 0
+            sway = [math.sin(2 * math.pi * (f - 2 - 2 * k) / N) * (1.5, 2.5, 3.5)[k] * (1 - front) for k in range(3)]
+            above = Matrix.Identity(3); total = 0; tilt = 0
             for k in range(3):
-                name = f'Hair{c}_{k}'; total += float(angles[c][f % N, k]) * gain
-                R = Matrix.Rotation(total, 3, axis)
+                name = f'Hair{c}_{k}'; total += float(swing[f % N, k]); tilt += sway[k]
+                R = Matrix.Rotation(math.radians(tilt), 3, 'Y') @ Matrix.Rotation(math.radians(total), 3, axis)
                 rest = bones[name].matrix_local.to_3x3()
-                q = (rest.inverted() @ above.inverted() @ R @ rest).to_quaternion()
-                pose[name].rotation_mode = 'QUATERNION'; pose[name].rotation_quaternion = q
+                pose[name].rotation_mode = 'QUATERNION'
+                pose[name].rotation_quaternion = (rest.inverted() @ above.inverted() @ R @ rest).to_quaternion()
                 pose[name].keyframe_insert('rotation_quaternion', frame=f)
                 above = R
+            root = pose[f'Hair{c}_0']
+            root.location = bones[root.name].matrix_local.to_3x3().inverted() @ Vector((0, 0, float(lift[f % N])))
+            root.keyframe_insert('location', frame=f)
 sc.frame_set(0)
 bpy.ops.wm.save_as_mainfile(filepath=D + NAME + '.blend')
 bpy.ops.export_scene.gltf(filepath=D + NAME + '.glb', export_animation_mode='ACTIVE_ACTIONS', export_force_sampling=True)
