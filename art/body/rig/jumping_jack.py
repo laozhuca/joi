@@ -1,16 +1,11 @@
 # Looping jumping jack.  Run: python3 jumping_jack.py            (our rigged body -> joi-body-jumpingjack)
 #     python3 jumping_jack.py <rigged.blend> <out-name>           (e.g. joi-gem-rigged.blend)
-import bpy, json, math, sys
+import bpy, math, sys
 from mathutils import Matrix, Vector
 sys.path.insert(0, '/home/user/joi/art/body/rig')
 from posing import Poser, RX, RY
 D = '/home/user/joi/art/body/rig/'
-# the timing and angles traced from the front and back Comfy videos (joi-jj-front/back.mp4)
-CYCLE = json.load(open(D + 'jj_cycle.json'))
-N = round(CYCLE['seconds'] * 30)  # frames per jack, at 30 fps
-def traced(name, t):
-    v = CYCLE[name]; x = t * (len(v) - 1); i = min(int(x), len(v) - 2)
-    return v[i] + (v[i + 1] - v[i]) * (x - i)
+N = 32  # frames per jack, at 30 fps
 NAME = sys.argv[2] if len(sys.argv) > 2 else 'joi-body-jumpingjack'
 bpy.ops.wm.open_mainfile(filepath=sys.argv[1] if len(sys.argv) > 1 else D + 'joi-body-rigged.blend')
 sc = bpy.context.scene
@@ -29,27 +24,28 @@ ankle0 = bones['LeftFoot'].head_local.z
 last = {}
 for f in range(N + 1):
     t = f / N
-    lift, legs, hop = traced('arm', t), traced('leg', t), traced('hop', t)
-    k = min(1, max(0, (lift + 74) / 154))                 # 0 arms down, 1 overhead
-    knee = 14 * max(0, 1 - hop / .025)                    # soft knees while the feet are down
+    spread = (1 - math.cos(2 * math.pi * t)) / 2          # 0 closed, 1 open
+    hop = 0.09 * math.sin(2 * math.pi * t) ** 2           # airborne between the two
+    knee = 22 * math.cos(2 * math.pi * t) ** 4            # soft landings
     pose['Hips'].location = (0, 0, 0)
     for side, s in (('Left', 1), ('Right', -1)):
+        lift = -72 + 152 * spread
         if side + 'ArmTwist' in bones:
-            poser.arm_swing(side, lift, -90 * k, 18 * k ** 2)
+            poser.arm_swing(side, lift, -90 * spread, 18 * spread ** 2)
         else:
             out = Vector((s, 0, 0))
-            turn(side + 'Shoulder', RY(-s * 20 * k ** 2))
-            swing = RY(-s * lift) @ RX(-90 * k)
+            turn(side + 'Shoulder', RY(-s * 20 * spread ** 2))
+            swing = RY(-s * lift) @ RX(-90 * spread)
             for part in ('Arm', 'ForeArm', 'Hand'):
                 a, b = {'Arm': ('Arm', 'ForeArm'), 'ForeArm': ('ForeArm', 'Hand'), 'Hand': ('ForeArm', 'Hand')}[part]
                 turn(side + part, swing @ poser.along(side + a, side + b).rotation_difference(out).to_matrix())
         for o in meshes:
             key = o.data.shape_keys.key_blocks['ArmUp_' + side]
             key.value = min(1, max(0, lift / 80)); key.keyframe_insert('value', frame=f)
-        leg = RY(-s * legs)
+        leg = RY(-s * 17 * spread)
         turn(side + 'UpLeg', leg @ RX(-knee / 2))
         turn(side + 'Leg', leg @ RX(knee / 2))
-        turn(side + 'Foot', RX(16 * min(1, hop / .05)))   # flat on landing, toes down in the air
+        turn(side + 'Foot', RX(14 * math.sin(2 * math.pi * t) ** 2))   # flat on landing, toes down in the air
     apply()
     # move the hips so the feet meet the floor (plus the hop)
     bpy.context.view_layer.update()
