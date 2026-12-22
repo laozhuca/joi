@@ -33,6 +33,9 @@ for f in range(N + 1):
         lift = -72 + 152 * spread
         if side + 'ArmTwist' in bones:
             poser.arm_swing(side, lift, -90 * spread, 18 * spread ** 2)
+            bend = RY(-s * 24 * ((lift + 72) / 152) ** 2)          # the elbow hinges as the arm goes up
+            for part in ('ForeArm', 'Hand'):                       # hand stays in line with the forearm
+                poser.goal[side + part] = bend @ poser.goal[side + part]
         else:
             out = Vector((s, 0, 0))
             turn(side + 'Shoulder', RY(-s * 20 * spread ** 2))
