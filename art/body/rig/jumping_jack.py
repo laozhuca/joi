@@ -1,19 +1,13 @@
 # Looping jumping jack.  Run: python3 jumping_jack.py            (our rigged body -> joi-body-jumpingjack)
-#     python3 jumping_jack.py <rigged.glb> <out-name>             (e.g. a Meshy rig)
+#     python3 jumping_jack.py <rigged.blend> <out-name>           (e.g. joi-gem-rigged.blend)
 import bpy, math, sys
 from mathutils import Matrix, Vector
+sys.path.insert(0, '/home/user/joi/art/body/rig')
+from posing import Poser, RX, RY
 D = '/home/user/joi/art/body/rig/'
 N = 32  # frames per jack, at 30 fps
 NAME = sys.argv[2] if len(sys.argv) > 2 else 'joi-body-jumpingjack'
-if len(sys.argv) > 1:
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.import_scene.gltf(filepath=sys.argv[1])
-    rig = [o for o in bpy.context.scene.objects if o.type == 'ARMATURE'][0]
-    for o in list(bpy.context.scene.objects):
-        if o != rig and o.parent != rig: bpy.data.objects.remove(o)  # the importer's bone-shape sphere
-    for a in list(bpy.data.actions): bpy.data.actions.remove(a)
-else:
-    bpy.ops.wm.open_mainfile(filepath=D + 'joi-body-rigged.blend')
+bpy.ops.wm.open_mainfile(filepath=sys.argv[1] if len(sys.argv) > 1 else D + 'joi-body-rigged.blend')
 sc = bpy.context.scene
 sc.render.fps = 30; sc.frame_start = 0; sc.frame_end = N
 arm = [o for o in sc.objects if o.type == 'ARMATURE'][0]
@@ -21,21 +15,10 @@ bpy.context.view_layer.objects.active = arm
 arm.animation_data_create()
 arm.animation_data.action = bpy.data.actions.new('JumpingJack')
 bones, pose = arm.data.bones, arm.pose.bones
-rad = math.radians
-RX = lambda a: Matrix.Rotation(rad(a), 3, 'X')
-RY = lambda a: Matrix.Rotation(rad(a), 3, 'Y')
-
-goal = {}
-def turn(name, R):  # world-space rotation of a bone about its own head, on top of its rest
-    goal[name] = R
-
-def apply():  # local rotations that give those world rotations; other bones follow their parent
-    world = {}
-    for pb in pose:  # parents come before children
-        above = world[pb.parent.name] if pb.parent else Matrix.Identity(3)
-        world[pb.name] = goal.get(pb.name, above)
-        rest = bones[pb.name].matrix_local.to_3x3().normalized()
-        pb.rotation_quaternion = (rest.inverted() @ above.inverted() @ world[pb.name] @ rest).to_quaternion()
+poser = Poser(arm); turn, apply = poser.turn, poser.apply
+meshes = [o for o in sc.objects if o.type == 'MESH' and o.data.shape_keys]
+for o in meshes:                  # corrective shape keys are animated in the same clip
+    o.data.shape_keys.animation_data_create().action = arm.animation_data.action
 
 ankle0 = bones['LeftFoot'].head_local.z
 last = {}
@@ -46,13 +29,19 @@ for f in range(N + 1):
     knee = 22 * math.cos(2 * math.pi * t) ** 4            # soft landings
     pose['Hips'].location = (0, 0, 0)
     for side, s in (('Left', 1), ('Right', -1)):
-        out = Vector((s, 0, 0))
-        turn(side + 'Shoulder', RY(-s * 20 * spread ** 2))
-        swing = RY(-s * (-72 + 152 * spread)) @ RX(-90 * spread)
-        for part in ('Arm', 'ForeArm', 'Hand'):
-            a, b = {'Arm': ('Arm', 'ForeArm'), 'ForeArm': ('ForeArm', 'Hand'), 'Hand': ('ForeArm', 'Hand')}[part]
-            along = bones[side + b].head_local - bones[side + a].head_local   # joint to joint
-            turn(side + part, swing @ along.rotation_difference(out).to_matrix())
+        lift = -72 + 152 * spread
+        if side + 'ArmTwist' in bones:
+            poser.arm_swing(side, lift, -90 * spread, 18 * spread ** 2)
+        else:
+            out = Vector((s, 0, 0))
+            turn(side + 'Shoulder', RY(-s * 20 * spread ** 2))
+            swing = RY(-s * lift) @ RX(-90 * spread)
+            for part in ('Arm', 'ForeArm', 'Hand'):
+                a, b = {'Arm': ('Arm', 'ForeArm'), 'ForeArm': ('ForeArm', 'Hand'), 'Hand': ('ForeArm', 'Hand')}[part]
+                turn(side + part, swing @ poser.along(side + a, side + b).rotation_difference(out).to_matrix())
+        for o in meshes:
+            key = o.data.shape_keys.key_blocks['ArmUp_' + side]
+            key.value = min(1, max(0, lift / 80)); key.keyframe_insert('value', frame=f)
         leg = RY(-s * 17 * spread)
         turn(side + 'UpLeg', leg @ RX(-knee / 2))
         turn(side + 'Leg', leg @ RX(knee / 2))
