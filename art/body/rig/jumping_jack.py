@@ -21,6 +21,18 @@ meshes = [o for o in sc.objects if o.type == 'MESH' and o.data.shape_keys]
 for o in meshes:                  # corrective shape keys are animated in the same clip
     o.data.shape_keys.animation_data_create().action = arm.animation_data.action
 
+def soften(side, s, t, lift):
+    """Loose arms: a soft elbow, and forearm and hand trailing a little behind the upper arm."""
+    def lift_at(frames_ago):
+        return -72 + 152 * (1 - math.cos(2 * math.pi * (t - frames_ago / N))) / 2
+    k = (lift + 72) / 152
+    for part, delay, curve in (('ForeArm', 1.3, 20), ('Hand', 2.3, 27)):
+        then = lift_at(delay)
+        kk = (then + 72) / 152
+        bend = 3 + curve * kk ** 2 + (then - lift)          # curve in overhead + follow-through, degrees
+        forward = -12 * (1 - kk)                            # hands a touch forward when low
+        poser.goal[side + part] = RY(-s * bend) @ RX(forward) @ poser.goal[side + part]
+
 ankle0 = bones['LeftFoot'].head_local.z
 last = {}
 for f in range(N + 1):
@@ -33,6 +45,7 @@ for f in range(N + 1):
         lift = -72 + 152 * spread
         if side + 'ArmTwist' in bones:
             poser.arm_swing(side, lift, -90 * spread, 18 * spread ** 2)
+            soften(side, s, t, lift)
         else:
             out = Vector((s, 0, 0))
             turn(side + 'Shoulder', RY(-s * 20 * spread ** 2))
