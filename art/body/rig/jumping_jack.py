@@ -1,6 +1,7 @@
 # Looping jumping jack.  Run: python3 jumping_jack.py            (our rigged body -> joi-body-jumpingjack)
 #     python3 jumping_jack.py <rigged.blend> <out-name>           (e.g. joi-gem-rigged.blend)
 import bpy, math, sys
+import numpy as np
 from mathutils import Matrix, Vector
 sys.path.insert(0, '/home/user/joi/art/body/rig')
 from posing import Poser, RX, RY
@@ -40,9 +41,13 @@ for f in range(N + 1):
                 a, b = {'Arm': ('Arm', 'ForeArm'), 'ForeArm': ('ForeArm', 'Hand'), 'Hand': ('ForeArm', 'Hand')}[part]
                 turn(side + part, swing @ poser.along(side + a, side + b).rotation_difference(out).to_matrix())
         for o in meshes:
-            for name, value in (('ArmUp_', lift / 80), ('ArmDown_', -lift / 72)):
-                key = o.data.shape_keys.key_blocks.get(name + side)
-                if key: key.value = min(1, max(0, value)); key.keyframe_insert('value', frame=f)
+            keys = o.data.shape_keys.key_blocks
+            lifts = sorted(int(k.name[2:].split('_')[0]) for k in keys if k.name.startswith('Sh') and k.name.endswith(side))
+            for a in lifts:               # blend the two keys either side of the arm height
+                value = float(np.interp(lift, lifts, [float(b == a) for b in lifts]))
+                key = keys[f'Sh{a}_{side}']; key.value = value; key.keyframe_insert('value', frame=f)
+            key = keys.get('ArmUp_' + side)          # the older rig
+            if key: key.value = min(1, max(0, lift / 80)); key.keyframe_insert('value', frame=f)
         leg = RY(-s * 17 * spread)
         turn(side + 'UpLeg', leg @ RX(-knee / 2))
         turn(side + 'Leg', leg @ RX(knee / 2))

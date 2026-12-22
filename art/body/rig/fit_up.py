@@ -1,5 +1,4 @@
-# Shoulder shape keys: pose the rig like the arms-up model, then move the skin onto that model's surface.
-# Run from rig_tpose.py (uses mesh, arm, W, col, V, J).
+# Arms overhead: move the skin onto the arms-up model (meshy/joi-gem-armsup.glb). Leaves rest_delta, used by shoulders.py.
 import sys; sys.path.insert(0, D)
 from posing import Poser
 ref = load('joi-gem-armsup', 1.9)
@@ -49,32 +48,6 @@ total += u2[weld] - full
 u[weld] = total; total = relax(u, 6)[weld] * np.minimum(1, region * 3)[:, None]
 rest_delta = np.linalg.solve(A, total[..., None])[..., 0]
 print('corrective: moved up to %.1f mm' % (np.linalg.norm(total, axis=1).max() * 1000))
-mesh.shape_key_add(name='Basis', from_mix=False)
-for S, s in (('Left', 1), ('Right', -1)):
-    k = mesh.shape_key_add(name='ArmUp_' + S, from_mix=False)
-    co = V + rest_delta * (V[:, 0] * s > 0)[:, None]
-    k.data.foreach_set('co', co.astype(np.float32).ravel())
-# arms hanging down: the armpit folds into sharp facets, so relax that pose and keep the difference
-for pb in arm.pose.bones: pb.rotation_quaternion = (1, 0, 0, 0)
-poser = Poser(arm)
-for S in ('Left', 'Right'): poser.arm_swing(S, -72, 0, 0)
-poser.apply(); bpy.context.view_layer.update()
-mats = np.array([np.array(arm.pose.bones[n].matrix @ ad.bones[n].matrix_local.inverted()) for n in col])
-A = np.einsum('vb,bij->vij', W, mats[:, :3, :3]); t = np.einsum('vb,bi->vi', W, mats[:, :3, 3])
-posed = np.einsum('vij,vj->vi', A, V) + t
-pit = np.zeros(len(V))
-for S, s in (('Left', 1), ('Right', -1)):
-    d = np.linalg.norm(V - (np.array(J[S + 'Arm']) + (-s * .005, 0, -.055)), axis=1)
-    pit = np.maximum(pit, smooth(.13, .055, d))
-u = np.zeros((n, 3)); u[weld] = posed; m = np.zeros(n); m[weld] = pit
-for _ in range(40):   # Taubin smoothing: takes out the fold without shrinking the arm
-    for f in (.55, -.57):
-        sm = np.zeros_like(u); np.add.at(sm, edges[:, 0], u[edges[:, 1]]); u += f * m[:, None] * (sm / deg - u)
-total = u[weld] - posed
-rest_delta = np.linalg.solve(A, total[..., None])[..., 0]
-print('armpit corrective: moved up to %.1f mm' % (np.linalg.norm(total, axis=1).max() * 1000))
-for S, s in (('Left', 1), ('Right', -1)):
-    k = mesh.shape_key_add(name='ArmDown_' + S, from_mix=False)
-    k.data.foreach_set('co', (V + rest_delta * (V[:, 0] * s > 0)[:, None]).astype(np.float32).ravel())
+up_delta = rest_delta.copy()
 for pb in arm.pose.bones: pb.rotation_quaternion = (1, 0, 0, 0)
 bpy.data.objects.remove(ref, do_unlink=True)

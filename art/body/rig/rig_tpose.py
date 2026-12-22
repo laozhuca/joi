@@ -1,5 +1,5 @@
-# Hand-built Blender rig for the Gemini/Meshy T-pose model, with shoulder correctives taken from the
-# arms-up model (no auto-rig).  Run: python3 rig_tpose.py  ->  joi-gem-rigged.blend
+# Hand-built Blender rig for the Gemini/Meshy T-pose model, with solved shoulder shape keys
+# (no auto-rig).  Run: python3 rig_tpose.py  ->  joi-gem-rigged.blend
 import bpy, bmesh, numpy as np
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
@@ -131,5 +131,5 @@ for n, i in col.items():
     for vi in np.nonzero(W[:, i])[0]: g.add([int(vi)], float(W[vi, i]), 'REPLACE')
 mesh.parent = arm; mesh.modifiers.new('Armature', 'ARMATURE').object = arm
 exec(open(D + 'refine_mesh.py').read())
-exec(open(D + 'correct_shoulders.py').read())
+exec(open(D + 'shoulders.py').read())
 bpy.ops.wm.save_as_mainfile(filepath=D + 'joi-gem-rigged.blend')
