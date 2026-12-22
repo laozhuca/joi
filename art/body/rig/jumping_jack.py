@@ -40,8 +40,9 @@ for f in range(N + 1):
                 a, b = {'Arm': ('Arm', 'ForeArm'), 'ForeArm': ('ForeArm', 'Hand'), 'Hand': ('ForeArm', 'Hand')}[part]
                 turn(side + part, swing @ poser.along(side + a, side + b).rotation_difference(out).to_matrix())
         for o in meshes:
-            key = o.data.shape_keys.key_blocks['ArmUp_' + side]
-            key.value = min(1, max(0, lift / 80)); key.keyframe_insert('value', frame=f)
+            for name, value in (('ArmUp_', lift / 80), ('ArmDown_', -lift / 72)):
+                key = o.data.shape_keys.key_blocks.get(name + side)
+                if key: key.value = min(1, max(0, value)); key.keyframe_insert('value', frame=f)
         leg = RY(-s * 17 * spread)
         turn(side + 'UpLeg', leg @ RX(-knee / 2))
         turn(side + 'Leg', leg @ RX(knee / 2))

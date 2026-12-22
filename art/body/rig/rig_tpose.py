@@ -7,6 +7,7 @@ D = '/home/user/joi/art/body/rig/'
 exec(open(D + 'load_meshy.py').read())
 bpy.ops.wm.read_factory_settings(use_empty=True)
 mesh = load('joi-gem-tpose'); sc = bpy.context.scene
+exec(open(D + 'refine.py').read())
 V = np.array([v.co for v in mesh.data.vertices])
 
 # ---- skeleton: joints measured on the mesh (metres, +X is her left, -Y is front)
@@ -129,5 +130,6 @@ for n, i in col.items():
     g = mesh.vertex_groups[n]; g.remove(range(len(V)))
     for vi in np.nonzero(W[:, i])[0]: g.add([int(vi)], float(W[vi, i]), 'REPLACE')
 mesh.parent = arm; mesh.modifiers.new('Armature', 'ARMATURE').object = arm
+exec(open(D + 'refine_mesh.py').read())
 exec(open(D + 'correct_shoulders.py').read())
 bpy.ops.wm.save_as_mainfile(filepath=D + 'joi-gem-rigged.blend')
