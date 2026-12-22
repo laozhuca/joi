@@ -117,8 +117,6 @@ E = np.array([(w_id[a], w_id[b]) for a, b in (e.vertices for e in mesh.data.edge
 U = np.zeros((nw, W.shape[1])); U[w_id] = W; R = np.zeros(nw)
 for S in ('Left', 'Right'):
     R[w_id] = np.maximum(R[w_id], smooth(.22, .14, np.linalg.norm(V - np.array(J[S + 'Arm']), axis=1)))
-for S in ('Left', 'Right'):   # and at the elbows, so the bend is a curve and not a knob
-    R[w_id] = np.maximum(R[w_id], smooth(.085, .04, np.linalg.norm(V - np.array(J[S + 'ForeArm']), axis=1)))
 deg_ = np.maximum(np.bincount(E[:, 0], minlength=nw), 1)[:, None]
 for _ in range(25):
     acc = np.zeros_like(U); np.add.at(acc, E[:, 0], U[E[:, 1]]); U += .6 * R[:, None] * (acc / deg_ - U)
