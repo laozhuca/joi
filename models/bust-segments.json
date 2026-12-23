@@ -1,0 +1,13 @@
+{
+ "about": "The parts of bust-head.glb: the first, long-haired model (joi-bust.glb) scaled into the head space (x 0.42037, moved up 0.4002 m). Hair: the triangles cut out as models/joi-hair.glb (scripts/rebuild/hair2.py); Head: the rest.",
+ "segments": [
+  {
+   "name": "Hair",
+   "color": "#ffd166"
+  },
+  {
+   "name": "Head",
+   "color": "#8d99ae"
+  }
+ ]
+}

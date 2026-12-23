@@ -1,0 +1,84 @@
+{
+ "segments": [
+  {
+   "color": "#4aa8ff",
+   "name": "Eyeball Right"
+  },
+  {
+   "color": "#b36bff",
+   "name": "Eyelid Left"
+  },
+  {
+   "color": "#ffffff",
+   "name": "Teeth"
+  },
+  {
+   "color": "#ff4d6d",
+   "name": "Upper lip"
+  },
+  {
+   "color": "#ff9f1c",
+   "name": "Lower lip"
+  },
+  {
+   "color": "#713d7f",
+   "name": "Inside the mouth"
+  },
+  {
+   "color": "#ffd166",
+   "name": "Nose"
+  },
+  {
+   "color": "#00bbf9",
+   "name": "Face"
+  },
+  {
+   "color": "#8ac926",
+   "name": "Chin"
+  },
+  {
+   "color": "#c77dff",
+   "name": "Ears"
+  },
+  {
+   "color": "#8d99ae",
+   "name": "Head"
+  },
+  {
+   "color": "#e9c46a",
+   "name": "Neck"
+  },
+  {
+   "color": "#d8dde6",
+   "name": "Shirt and shoulders"
+  },
+  {
+   "color": "#e63946",
+   "name": "Eyeball Left"
+  },
+  {
+   "color": "#2a9d8f",
+   "name": "Eyelid Right"
+  },
+  {
+   "color": "#f72585",
+   "name": "Mouth"
+  },
+  {
+   "color": "#7209b7",
+   "name": "Eye Left"
+  },
+  {
+   "color": "#4361ee",
+   "name": "Eye Right"
+  },
+  {
+   "color": "#80ed99",
+   "name": "Upper lip Inside"
+  },
+  {
+   "color": "#0516ff",
+   "name": "Lower lip Inside"
+  }
+ ]
+}

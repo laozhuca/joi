@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Joi: face segments</title>
+  <meta name="claude:search" content="A 3D playground of a stylised bald head split into coloured parts such as eyes, lips, nose, cheeks, jaw, ears and neck. Each part can be shown or hidden, painted onto the surface with a mouse brush, created, renamed, recoloured and merged, and the result saved. Similar to a mesh segmentation or face-region labelling tool." />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    html, body { margin: 0; height: 100%; background: #16161c; color: #e8e6ef; font: 14px/1.4 system-ui, sans-serif; }
+    canvas { display: block; width: 100%; height: 100%; }
+    #panel { position: fixed; top: 12px; left: 12px; background: rgba(28, 28, 36, 0.92); border-radius: 10px; padding: 12px 14px; min-width: 210px; max-height: calc(100% - 48px); overflow: auto; }
+    #panel h1 { font-size: 15px; margin: 0 0 8px; }
+    label { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; user-select: none; }
+    .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+    .count { margin-left: auto; color: #8d8a99; font-size: 12px; }
+    .row { display: flex; gap: 6px; margin: 8px 0; }
+    button { flex: 1; background: #34343f; color: inherit; border: 0; border-radius: 6px; padding: 5px 8px; cursor: pointer; }
+    button:hover { background: #44444f; }
+    hr { border: 0; border-top: 1px solid #3a3a46; margin: 8px 0; }
+    #status { position: fixed; bottom: 12px; right: 12px; left: 300px; text-align: right; color: #8d8a99; }
+    .seg { display: flex; align-items: center; gap: 8px; padding: 2px 4px; margin: 0 -4px; border-radius: 6px; }
+    .seg label { padding: 1px 0; }
+    .seg .name { cursor: pointer; flex: 1; padding: 2px 0; }
+    .seg.target { background: #3b3b4c; outline: 1px solid #7a7a92; }
+    .seg .name { user-select: none; }
+    .seg .grip { cursor: grab; color: #8d8aa0; letter-spacing: -3px; padding: 0 4px 0 0; user-select: none; touch-action: none; font-size: 13px; line-height: 1; }
+    .seg .grip:hover { color: #e6e3f0; }
+    .seg.dragging { opacity: 0.5; }
+    .seg.dragging .grip { cursor: grabbing; }
+    .seg.drop-before { box-shadow: inset 0 2px 0 #9ab4ff; }
+    .seg.drop-after { box-shadow: inset 0 -2px 0 #9ab4ff; }
+    .group { border: 1px solid #6f6f8a; border-radius: 8px; padding: 2px 6px 4px; margin: 6px -7px; background: rgba(120, 120, 160, 0.08); }
+    .group-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #b9b6c9; padding: 2px 0 2px; }
+    .group-head .group-box { margin: 0 2px 0 36px; }
+    .group-name { flex: 1; font-weight: 600; cursor: default; user-select: none; }
+    .group-head .ungroup { flex: 0 0 auto; width: auto; font-size: 11px; padding: 1px 8px; }
+    button:disabled { opacity: 0.45; cursor: default; }
+    .confirm { background: #2b2b38; border: 1px solid #555566; border-radius: 8px; padding: 8px; margin: 6px 0; max-width: 260px; }
+    #merge-name { flex: 1; min-width: 0; background: #23232c; color: inherit; border: 1px solid #555566; border-radius: 6px; padding: 4px 6px; font: inherit; }
+    #merge-ok { background: #8a3b3b; } #merge-ok:hover { background: #9c4646; }
+    .seg.target .name::after { content: '  ✎'; color: #c9c6d6; }
+    .hint { color: #8d8a99; font-size: 12px; margin: 2px 0 6px; max-width: 240px; }
+    input[type=range] { flex: 1; }
+    [hidden] { display: none !important; }
+    #name-input { flex: 2; min-width: 0; background: #23232c; color: inherit; border: 1px solid #555566; border-radius: 6px; padding: 4px 6px; font: inherit; }
+    #save { background: #2d6a4f; } #save:hover { background: #357a5b; }
+    select { flex: 1; min-width: 0; background: #34343f; color: inherit; border: 0; border-radius: 6px; padding: 4px; }
+    .sw { cursor: pointer; position: relative; }
+    .sw input[type=color] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; padding: 0; border: 0; cursor: pointer; }
+    .pb { flex: none; width: 30px; height: 26px; padding: 0; display: grid; place-items: center; background: transparent; color: #8d8a99; }
+    .pb:hover { background: #3a3a48; color: #e8e6ef; }
+    .pb.on { background: #ffd166; color: #16161c; }
+    .pb svg { width: 16px; height: 16px; }
+    #paint-panel { background: #2b2b38; border: 1px solid #ffd166; border-radius: 8px; padding: 4px 8px; margin: 2px 0 6px; max-width: 280px; }
+    #paint-panel .hint { margin: 0 0 4px; }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="panel">
+    <h1>Face segments</h1>
+    <div class="row" style="align-items:center">Model <select id="model">
+      <option value="open">Open mouth (her head)</option>
+      <option value="closed">Closed mouth (Meshy, lips parted)</option>
+      <option value="shut">Closed mouth (Meshy, fully shut)</option>
+      <option value="front2">Open mouth (Meshy, frontal, symmetrical, 30k triangles)</option>
+      <option value="front2closed">Closed mouth (Meshy, frontal, symmetrical, 30k triangles)</option>
+      <option value="bust">Original with hair (the hair cut from it: Hair)</option>
+    </select></div>
+    <div class="hint">Tick to show a part. Drag ⋮⋮ to move a part in the list. Click a name to choose it (✎), double-click to rename it, click its colour to change it, click the brush to paint into it. To group or merge parts, tick only them (All off, then tick) and click Group or Merge. Groups only gather parts in the list for now; drag a part into or out of a group's box.</div>
+    <div id="segs"></div>
+    <div id="paint-panel" hidden>
+      <div class="row" style="align-items:center">Brush <input type="range" id="brush" min="0" max="20" step="0.5" value="3" /> <span id="brush-mm">3 mm</span></div>
+      <div class="hint">Click or drag on the head to move what is under the brush into the part marked ✎. Only parts that are shown get repainted, so hide a part to protect it. Brush 0 takes one triangle. While painting, right-drag turns the head. T switches between segment colours and her texture.</div>
+    </div>
+    <div class="row"><button id="all">All on</button><button id="none">All off</button></div>
+    <div class="row"><button id="new">New part</button><button id="rename">Rename ✎</button></div>
+    <form class="row" id="name-form" hidden><input id="name-input" maxlength="60" autocomplete="off" /><button id="name-ok" type="submit">OK</button><button id="name-cancel" type="button">Cancel</button></form>
+    <div class="row"><button id="group" disabled>Group ticked parts</button><button id="merge" disabled>Merge ticked parts</button></div>
+    <form id="merge-form" class="confirm" hidden>
+      <div id="merge-text"></div>
+      <div class="row" style="align-items:center">Name <input id="merge-name" maxlength="60" autocomplete="off" /></div>
+      <div class="row"><button type="submit" id="merge-ok">Merge</button><button type="button" id="merge-cancel">Cancel</button></div>
+    </form>
+    <hr />
+    <div class="row" style="align-items:center">Colours <select id="look" title="T switches">
+      <option value="seg">Segment colours</option>
+      <option value="blend">Texture, tinted by segment</option>
+      <option value="tex">Texture (her own colours)</option>
+    </select></div>
+    <label><input type="checkbox" id="wire" /> Wireframe</label>
+    <label><input type="checkbox" id="rest-ghost" /> Show switched-off parts faintly</label>
+    <hr />
+    <div class="row"><button id="undo">Undo (Ctrl+Z)</button><button id="reset">Reset</button></div>
+    <div class="row"><button id="save" hidden>Save for Claude</button><button id="download">Download files</button></div>
+    <div class="hint" id="save-note"></div>
+  </div>
+  <div id="status">Loading the head…</div>
+  <script type="module" src="./playground.js"></script>
+</body>
+</html>
