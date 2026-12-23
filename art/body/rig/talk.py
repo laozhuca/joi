@@ -153,7 +153,7 @@ def track(keys, f):
     a, b = keys[i], keys[i+1]; t = smooth(a[0], b[0], f)
     return a[1] + (b[1] - a[1])*t
 P = {'down': {
-        'open': [(0, 0), (7, 0), (11, .55), (15, 1.07), (19, .96), (27, 1), (34, .93), (42, 1), (46, .74), (52, .07), (57, 0), (104, 0), (112, .16), (121, 0), (137, 0), (141, .55), (145, 1.07), (149, .96), (156, 1), (160, .55), (165, .04), (170, 0), (192, 0)],
+        'open': [(0, 0), (3, 0), (7, .55), (11, 1.07), (15, .96), (23, 1), (30, .93), (38, 1), (42, .74), (48, .07), (53, 0), (101, 0), (109, .16), (118, 0), (133, 0), (137, .55), (141, 1.07), (145, .96), (152, 1), (156, .55), (161, .04), (166, 0), (192, 0)],
         'lift': [(0, 0), (192, 0)],
         'roll': [(0, 0), (9, -2), (17, 7), (26, 4), (33, -5), (41, 3), (50, 4), (60, -1), (84, 2), (104, -4), (113, -7), (126, 4), (144, -2), (153, 4), (168, 0), (192, 0)],
         'nod': [(0, 0), (8, -7), (16, 2), (32, 6), (42, -2), (56, 0), (100, 0), (106, 5), (114, -4), (124, 2), (136, 5), (146, -5), (156, 1), (192, 0)],
@@ -191,6 +191,55 @@ for turn_ in range(3):
 air = np.array(air[-(N+1):]); air = np.convolve(np.r_[air[-5:-1], air, air[1:5]], np.ones(9)/9, 'valid')
 air = air + np.clip(rise/.018, 0, 1)*.7
 
+def fit_pose():
+    """Per frame: the pelvis and chest pose that moves points on the model as they move in the video."""
+    from scipy.optimize import least_squares
+    MODEL = {'tie_left': (369, 543), 'tie_right': (554, 580), 'navel': (471, 508), 'bikini': (457, 653),     # the same spots on
+             'bra': (489, 387), 'corner_left': (406, 409), 'notch': (489, 271)}  # the model, seen head on
+    S_ = 2.12/1280                                                                                           # metres per pixel
+    names_ = list(MODEL); P0, Wt, B0 = [], [], []
+    body_ = armall < .5
+    for k in names_:
+        px, py = MODEL[k]; mx, mz = (px - 480)*S_, .01 - (py - 640)*S_
+        near = np.nonzero(body_ & (np.hypot(x - mx, z - mz) < .012))[0]; i = near[np.argmin(y[near])]
+        h = W[i, col['Hips']] + W[i, col['LeftThigh']] + W[i, col['RightThigh']]
+        sp, ch = W[i, col['Spine']], W[i, col['Chest']] + W[i, col['Neck']]
+        w_ = np.array((h, sp, ch)); P0.append(V3(*V[i])); Wt.append(w_/w_.sum()); B0.append(V3(*(BR[i] - V[i])))
+    target = np.stack([np.array(data['marks'][k]) for k in names_], 1)                  # frames x marks x (x, y)
+    Qz, Qy, Qx = (lambda a: Quaternion((0, 0, 1), a)), (lambda a: Quaternion((0, 1, 0), a)), (lambda a: Quaternion((1, 0, 0), a))
+    def points(p, breath):
+        tx, tz, hy, hr, sr, cy, cr, cz = p
+        qh, qs = Qz(hy) @ Qy(hr), Qz((hy + cy)/2) @ Qy(sr)
+        qc = Qz(cy) @ Qx(math.radians(-breath*1.3)) @ Qy(cr)
+        hh = J['Hips'] + V3(tx, 0, tz); hs = hh + qh @ (J['Spine'] - J['Hips'])
+        hc = hs + qs @ (J['Chest'] - J['Spine']) + V3(0, 0, .007*breath + cz)
+        out_ = []
+        for v, w_, b in zip(P0, Wt, B0):
+            v = v + b*breath
+            q = float(w_[0])*(hh + qh @ (v - J['Hips'])) + float(w_[1])*(hs + qs @ (v - J['Spine'])) + float(w_[2])*(hc + qc @ (v - J['Chest']))
+            out_.append((q.x/S_, -q.z/S_))
+        return np.array(out_)
+    start = points(np.zeros(8), float(air[0]))
+    scale = np.array((.015, .012, .12, .22, .12, .14, .09, .012))            # how far each value usually goes
+    poses, prev = [], np.zeros(8)
+    for f in range(N+1):
+        want = start + target[f]
+        res = lambda p: np.r_[((points(p, float(air[f])) - want)/2.5*np.array([1.8, 1.8] + [1.0]*(len(names_) - 2))[:, None]).ravel(), p/scale*.25, (p - prev)/scale*.35]
+        def jac(p, res=res):                  # fixed step: mathutils works in single precision
+            r0 = res(p); return np.stack([(res(p + e) - r0)/1e-3 for e in np.eye(8)*1e-3], 1)
+        prev = least_squares(res, prev, jac=jac, loss='soft_l1', f_scale=3, x_scale=scale).x; poses.append(prev)
+    poses = np.array(poses); poses -= np.linspace(0, 1, N+1)[:, None]*(poses[-1] - poses[0])
+    k = np.ones(7)/7
+    poses = np.stack([np.convolve(np.r_[c[-4:-1], c, c[1:4]], k, 'valid') for c in poses.T], 1)
+    err = np.abs(np.array([points(poses[f], float(air[f])) - start - target[f] for f in range(0, N+1, 4)]))
+    print('fit error px: mean %.1f, worst %.1f; unfitted %.1f, %.1f' % (err.mean(), err.max(), np.abs(target).mean(), np.abs(target).max()))
+    for i_, n_ in enumerate(names_): print('  err', n_, np.round(err[:, i_].mean(0), 1), 'worst', np.round(err[:, i_].max(0)))
+    for n_, c in zip('tx tz hip_yaw hip_roll spine_roll chest_yaw chest_roll chest_z'.split(), poses.T):
+        print(' ', n_, np.round((np.degrees(c) if 'yaw' in n_ or 'roll' in n_ else c*1000)[::16], 0))
+    return poses
+
+fitted = fit_pose() if 'marks' in data else None
+
 def arm_goals(S, s, f):
     """The model rests with arms out and palms forward; 'down' is the standing pose of the videos."""
     f = f % N; fi = int(f)
@@ -219,9 +268,9 @@ OPEN = {'Thumb': (0, 4), 'Index': (2, 6), 'Middle': (7, 10), 'Ring': (11, 13), '
 RAISED = {'Thumb': (4, 8), 'Index': (3, 8), 'Middle': (22, 26), 'Ring': (33, 32), 'Pinky': (20, 22)}
 PALM = V3(0, -1, 0)
 
-def leg_goals(th, shift, yaw):
+def leg_goals(th, shift, yaw, lift=0.0):
     """Keep both feet where they stand while the pelvis moves and tilts: two-bone IK, knees give."""
-    pivot = J['Hips']; q = Quaternion((0, 0, 1), math.radians(yaw)) @ Quaternion((0, 1, 0), th); drop = 0.0; hips_ = {}
+    pivot = J['Hips']; q = Quaternion((0, 0, 1), math.radians(yaw)) @ Quaternion((0, 1, 0), th); drop = lift; hips_ = {}
     for S in ('Right', 'Left'):
         H0, K0, A = J[S+'Thigh'], J[S+'Shin'], J[S+'Foot']
         H = pivot + q @ (H0 - pivot) + V3(shift, 0, 0); hips_[S] = H
@@ -255,10 +304,14 @@ for f in range(N+1):
     need = float(sway_s[f] - sway_h[f]) - .15*math.sin(th) - .12*math.sin(ts)
     a_ = math.asin(max(-.16, min(.16, need/.18)))
     hy, cy = float(yaw_h[f]), float(yaw_c[f])
+    shift, lift_z, chest_z = float(sway_h[f]), 0.0, 0.0
+    if fitted is not None:
+        shift, lift_z, hy, th, a_, cy, ts, chest_z = (float(v) for v in fitted[f])
+        hy, cy = math.degrees(hy), math.degrees(cy)
     goal = {'Hips': R(Z, hy) @ R(Y, math.degrees(th)), 'Spine': R(Z, (hy + cy)/2) @ R(Y, math.degrees(a_)),
             'Chest': R(Z, cy) @ R(X, -breath*1.3) @ R(Y, math.degrees(ts)),
             'Neck': R(Z, turn*.4 + cy*.4) @ R(Y, roll*.4 + math.degrees(ts)*.4) @ R(X, nod*.4 + breath*.4), 'Head': R(Z, turn) @ R(Y, roll) @ R(X, nod)}
-    legs_, drop = leg_goals(th, float(sway_h[f]), hy)
+    legs_, drop = leg_goals(th, shift, hy, lift_z)
     goal.update(legs_)
     for S, s in (('Right', -1), ('Left', 1)):
         g, lift, op = arm_goals(S, s, f)
@@ -287,8 +340,8 @@ for f in range(N+1):
         if f: q.make_compatible(pb.rotation_quaternion)
         pb.rotation_quaternion = q; pb.keyframe_insert('rotation_quaternion', frame=f)
     for name, off in (('Chest', (0, 0, .007)), ('RightArm', (-.005, 0, .007)), ('LeftArm', (.005, 0, .007))):   # rib cage and shoulders rise
-        pose[name].location = rest[name].inverted() @ (V3(*off)*breath); pose[name].keyframe_insert('location', frame=f)
-    pose['Hips'].location = rest['Hips'].inverted() @ V3(sway_h[f], 0, drop); pose['Hips'].keyframe_insert('location', frame=f)
+        pose[name].location = rest[name].inverted() @ (V3(*off)*breath + V3(0, 0, chest_z if name == 'Chest' else 0)); pose[name].keyframe_insert('location', frame=f)
+    pose['Hips'].location = rest['Hips'].inverted() @ V3(shift, 0, drop); pose['Hips'].keyframe_insert('location', frame=f)
     kb.value = breath; kb.keyframe_insert('value', frame=f)
 
 bpy.ops.wm.save_as_mainfile(filepath=f'joi-talk-{NAME}.blend', compress=True)

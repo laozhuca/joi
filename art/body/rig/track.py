@@ -81,4 +81,19 @@ for n in ('down', 'gesture'):
     for k, v in turn.items(): print(n, k, 'from', round(float(v.min()), 1), 'to', round(float(v.max()), 1))
     out[n] = {**{k: np.round(v, 2).tolist() for k, v in turn.items()}, 'shoulder': np.round(sh, 2).tolist(), 'hip': np.round(hip, 2).tolist(), 'voice': np.round(env, 3).tolist()}
     print(n, N+1, 'frames; shoulder rise against hips up to', round(float(-(sh[:, 1]-hip[:, 1]).min()), 1), 'px')
+
+# hands-down video: follow landmarks on the body, so the rig can be posed to match them (video pixels)
+MARKS = {'tie_left': (373, 536), 'tie_right': (562, 572), 'navel': (481, 513), 'bikini': (468, 652),
+         'bra': (495, 397), 'corner_left': (416, 414), 'notch': (486, 279)}
+cap = cv2.VideoCapture('../../videos/body/joi-talk-down.mp4'); fr = []
+while True:
+    ok, im = cap.read()
+    if not ok: break
+    fr.append(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY))
+pts = np.array(list(MARKS.values()), np.float32)[:, None]; cur = pts; path = [pts[:, 0]]
+for a, b in zip(fr[:-1], fr[1:]):
+    cur = cv2.calcOpticalFlowPyrLK(a, b, cur, None, winSize=(31, 31), maxLevel=3)[0]; path.append(cur[:, 0])
+path = np.array(path); d = path - path[0]; d -= np.linspace(0, 1, len(d))[:, None, None]*d[-1]
+for name, v in zip(MARKS, np.ptp(d, 0)): print('mark', name, 'moves', v.round())
+out['down']['marks'] = {k: np.round(d[:, i], 2).tolist() for i, k in enumerate(MARKS)}
 json.dump(out, open('talk_motion.json', 'w'))
