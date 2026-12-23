@@ -177,7 +177,8 @@ def twist_to(q, rest_dir, normal0, want):
 data = json.load(open('talk_motion.json'))[NAME]
 shoulder, hip, voice = (np.array(data[k]) for k in ('shoulder', 'hip', 'voice'))
 PX = .00165                                                             # metres per video pixel
-sway_h = hip[:, 0]*PX; sway_s = shoulder[:, 0]*PX
+sway_h = np.array(data['hip_slide'])*PX; sway_s = np.array(data['chest_slide'])*PX
+yaw_h = np.array(data['hip_yaw']); yaw_c = np.array(data['chest_yaw'])      # degrees
 tilt_h = np.radians(hip[:, 2]); tilt_s = np.radians(shoulder[:, 2])
 rise = np.clip(-(shoulder[:, 1] - hip[:, 1])*PX, -.004, .022)
 
@@ -218,9 +219,9 @@ OPEN = {'Thumb': (0, 4), 'Index': (2, 6), 'Middle': (7, 10), 'Ring': (11, 13), '
 RAISED = {'Thumb': (4, 8), 'Index': (3, 8), 'Middle': (22, 26), 'Ring': (33, 32), 'Pinky': (20, 22)}
 PALM = V3(0, -1, 0)
 
-def leg_goals(th, shift):
+def leg_goals(th, shift, yaw):
     """Keep both feet where they stand while the pelvis moves and tilts: two-bone IK, knees give."""
-    pivot = J['Hips']; q = Quaternion((0, 1, 0), th); drop = 0.0; hips_ = {}
+    pivot = J['Hips']; q = Quaternion((0, 0, 1), math.radians(yaw)) @ Quaternion((0, 1, 0), th); drop = 0.0; hips_ = {}
     for S in ('Right', 'Left'):
         H0, K0, A = J[S+'Thigh'], J[S+'Shin'], J[S+'Foot']
         H = pivot + q @ (H0 - pivot) + V3(shift, 0, 0); hips_[S] = H
@@ -237,8 +238,8 @@ def leg_goals(th, shift):
         along_ = (l1*l1 - l2*l2 + d*d)/(2*d); K = H + line*along_ + pole*math.sqrt(max(l1*l1 - along_*along_, 0))
         rest_d = (A - H0).length; along0 = (l1*l1 - l2*l2 + rest_d**2)/(2*rest_d)
         K_rest = H0 + line0*along0 + (K0 - H0 - line0*(K0 - H0).dot(line0)).normalized()*math.sqrt(max(l1*l1 - along0*along0, 0))
-        out[S+'Thigh'] = (K_rest - H0).rotation_difference(K - H)
-        out[S+'Shin'] = (A - K_rest).rotation_difference(A - K)
+        out[S+'Thigh'] = Quaternion((K - H).normalized(), math.radians(yaw*.6)) @ (K_rest - H0).rotation_difference(K - H)
+        out[S+'Shin'] = Quaternion((A - K).normalized(), math.radians(yaw*.2)) @ (A - K_rest).rotation_difference(A - K)
         out[S+'Foot'] = Quaternion()
     return out, drop
 
@@ -253,16 +254,17 @@ for f in range(N+1):
     # upper body: the waist takes up what is needed to put the shoulders where the video has them
     need = float(sway_s[f] - sway_h[f]) - .15*math.sin(th) - .12*math.sin(ts)
     a_ = math.asin(max(-.16, min(.16, need/.18)))
-    goal = {'Hips': R(Y, math.degrees(th)), 'Spine': R(Y, math.degrees(a_)),
-            'Chest': R(X, -breath*1.3) @ R(Y, math.degrees(ts)),
-            'Neck': R(Z, turn*.4) @ R(Y, roll*.4 + math.degrees(ts)*.4) @ R(X, nod*.4 + breath*.4), 'Head': R(Z, turn) @ R(Y, roll) @ R(X, nod)}
-    legs_, drop = leg_goals(th, float(sway_h[f]))
+    hy, cy = float(yaw_h[f]), float(yaw_c[f])
+    goal = {'Hips': R(Z, hy) @ R(Y, math.degrees(th)), 'Spine': R(Z, (hy + cy)/2) @ R(Y, math.degrees(a_)),
+            'Chest': R(Z, cy) @ R(X, -breath*1.3) @ R(Y, math.degrees(ts)),
+            'Neck': R(Z, turn*.4 + cy*.4) @ R(Y, roll*.4 + math.degrees(ts)*.4) @ R(X, nod*.4 + breath*.4), 'Head': R(Z, turn) @ R(Y, roll) @ R(X, nod)}
+    legs_, drop = leg_goals(th, float(sway_h[f]), hy)
     goal.update(legs_)
     for S, s in (('Right', -1), ('Left', 1)):
         g, lift, op = arm_goals(S, s, f)
         behind = arm_goals(S, s, f - 2.5)[0]
         g[S+'Hand'] = g[S+'Hand'].slerp(behind[S+'Hand'], .7)                    # the wrist trails the forearm
-        goal.update(g)
+        goal.update({k_: R(Z, cy) @ v_ for k_, v_ in g.items()})             # the arms turn with the chest
         talk = float(voice[(f - (0 if s > 0 else 4)) % N])
         for i, fn in enumerate(FINGERS):
             k = [RELAX[fn][n_] + (OPEN[fn][n_] - RELAX[fn][n_])*op for n_ in (0, 1)]
