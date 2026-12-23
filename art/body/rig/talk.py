@@ -135,10 +135,14 @@ for i, name in enumerate(names):
 mesh.parent = arm; mod = mesh.modifiers.new('Armature', 'ARMATURE'); mod.object = arm
 
 # ---- breathing: the rib cage widens and the top of the shoulders rises a little
-torsow = (1 - armall) * smooth(.24, .36, z) * smooth(.58, .48, z)
+torsow = (1 - armall) * smooth(.22, .34, z) * smooth(.60, .50, z)
+bust = smooth(.012, -.03, y) * smooth(.22, .30, z) * smooth(.56, .50, z)          # the front of the chest is not reshaped
+belly = (1 - armall) * smooth(.07, .15, z) * smooth(.32, .24, z)
 trap = smooth(.50, .57, z) * smooth(.635, .60, z) * smooth(.05, .09, np.abs(x + .012)) * smooth(.19, .14, np.abs(x + .012))
 BR = V.copy()
-BR[:, 0] += (x + .012) * .055 * torsow; BR[:, 1] += (y - .012) * .075 * torsow; BR[:, 2] += .006*trap + .004*torsow*smooth(.34, .48, z)
+BR[:, 0] += (x + .012) * (.085*torsow*(1 - .7*bust) - .055*belly)                 # ribs widen, waist draws in
+BR[:, 1] += np.where(y > .012, (y - .012)*.09*torsow, 0) + .016*belly*smooth(.0, -.05, y)
+BR[:, 2] += .012*trap + .007*torsow*smooth(.34, .48, z)
 mesh.shape_key_add(name='Basis', from_mix=False)
 kb = mesh.shape_key_add(name='Breathe', from_mix=False); kb.data.foreach_set('co', BR.astype(np.float32).ravel()); kb.slider_min = -1; kb.slider_max = 2
 
@@ -174,7 +178,17 @@ data = json.load(open('talk_motion.json'))[NAME]
 shoulder, hip, voice = (np.array(data[k]) for k in ('shoulder', 'hip', 'voice'))
 PX = .00165                                                             # metres per video pixel
 sway_h = hip[:, 0]*PX; sway_s = shoulder[:, 0]*PX
+tilt_h = np.radians(hip[:, 2]); tilt_s = np.radians(shoulder[:, 2])
 rise = np.clip(-(shoulder[:, 1] - hip[:, 1])*PX, -.004, .022)
+
+# breathing: fill the lungs in the pauses, let the air out while talking; a deep one where the video lifts
+air = [.3]
+for turn_ in range(3):
+    for f in range(N):
+        quiet = voice[(f + 4) % N] < .18                          # the inhale ends just as the voice starts
+        air.append(air[-1] + ((1.0 - air[-1])*.11 if quiet else (.05 - air[-1])*.045))
+air = np.array(air[-(N+1):]); air = np.convolve(np.r_[air[-5:-1], air, air[1:5]], np.ones(9)/9, 'valid')
+air = air + np.clip(rise/.018, 0, 1)*.7
 
 def arm_goals(S, s, f):
     """The model rests with arms out and palms forward; 'down' is the standing pose of the videos."""
@@ -204,25 +218,51 @@ OPEN = {'Thumb': (0, 4), 'Index': (2, 6), 'Middle': (7, 10), 'Ring': (11, 13), '
 RAISED = {'Thumb': (4, 8), 'Index': (3, 8), 'Middle': (22, 26), 'Ring': (33, 32), 'Pinky': (20, 22)}
 PALM = V3(0, -1, 0)
 
+def leg_goals(th, shift):
+    """Keep both feet where they stand while the pelvis moves and tilts: two-bone IK, knees give."""
+    pivot = J['Hips']; q = Quaternion((0, 1, 0), th); drop = 0.0; hips_ = {}
+    for S in ('Right', 'Left'):
+        H0, K0, A = J[S+'Thigh'], J[S+'Shin'], J[S+'Foot']
+        H = pivot + q @ (H0 - pivot) + V3(shift, 0, 0); hips_[S] = H
+        flat = math.hypot(H.x - A.x, H.y - A.y)
+        drop = min(drop, A.z + math.sqrt(max((A - H0).length**2 - flat**2, 0)) - H.z)
+    out = {}
+    for S in ('Right', 'Left'):
+        H0, K0, A = J[S+'Thigh'], J[S+'Shin'], J[S+'Foot']
+        H = hips_[S] + V3(0, 0, drop); l1, l2 = (K0 - H0).length, (A - K0).length
+        line0 = (A - H0).normalized(); pole = (K0 - H0) - line0*(K0 - H0).dot(line0)
+        if pole.length < .004: pole = V3(0, -1, 0)
+        line = A - H; d = min(line.length, l1 + l2 - 1e-5); line.normalize()
+        pole = (pole - line*pole.dot(line)).normalized()
+        along_ = (l1*l1 - l2*l2 + d*d)/(2*d); K = H + line*along_ + pole*math.sqrt(max(l1*l1 - along_*along_, 0))
+        rest_d = (A - H0).length; along0 = (l1*l1 - l2*l2 + rest_d**2)/(2*rest_d)
+        K_rest = H0 + line0*along0 + (K0 - H0 - line0*(K0 - H0).dot(line0)).normalized()*math.sqrt(max(l1*l1 - along0*along0, 0))
+        out[S+'Thigh'] = (K_rest - H0).rotation_difference(K - H)
+        out[S+'Shin'] = (A - K_rest).rotation_difference(A - K)
+        out[S+'Foot'] = Quaternion()
+    return out, drop
+
 sc.render.fps = FPS; sc.frame_start, sc.frame_end = 0, N
 order = [b[0] for b in BONES]
 Y, X, Z = V3(0, 1, 0), V3(1, 0, 0), V3(0, 0, 1)
 R = lambda ax, deg_: Quaternion(ax, math.radians(deg_))
 for f in range(N+1):
     roll, nod, turn = (track(P[k], f) for k in ('roll', 'nod', 'turn'))
-    cycle = .5 - .5*math.cos(2*math.pi*2*f/N)                               # two easy breaths in the loop
-    breath = .006*cycle + .75*rise[f]
-    bend = math.degrees(math.atan2(sway_s[f] - sway_h[f], .45))
-    lean = R(Y, bend)
-    goal = {'Hips': Quaternion(), 'Spine': R(Y, bend*.55), 'Chest': R(X, -breath*90) @ lean,
-            'Neck': R(Z, turn*.4) @ R(Y, roll*.4 + bend*.3) @ R(X, nod*.4), 'Head': R(Z, turn) @ R(Y, roll) @ R(X, nod)}
+    breath = float(air[f])
+    th, ts = float(tilt_h[f]), float(tilt_s[f])
+    # upper body: the waist takes up what is needed to put the shoulders where the video has them
+    need = float(sway_s[f] - sway_h[f]) - .15*math.sin(th) - .12*math.sin(ts)
+    a_ = math.asin(max(-.16, min(.16, need/.18)))
+    goal = {'Hips': R(Y, math.degrees(th)), 'Spine': R(Y, math.degrees(a_)),
+            'Chest': R(X, -breath*1.3) @ R(Y, math.degrees(ts)),
+            'Neck': R(Z, turn*.4) @ R(Y, roll*.4 + math.degrees(ts)*.4) @ R(X, nod*.4 + breath*.4), 'Head': R(Z, turn) @ R(Y, roll) @ R(X, nod)}
+    legs_, drop = leg_goals(th, float(sway_h[f]))
+    goal.update(legs_)
     for S, s in (('Right', -1), ('Left', 1)):
         g, lift, op = arm_goals(S, s, f)
         behind = arm_goals(S, s, f - 2.5)[0]
         g[S+'Hand'] = g[S+'Hand'].slerp(behind[S+'Hand'], .7)                    # the wrist trails the forearm
         goal.update(g)
-        lean_leg = R(Y, -math.degrees(math.atan2(sway_h[f], .92)))
-        goal[S+'Thigh'] = goal[S+'Shin'] = lean_leg; goal[S+'Foot'] = Quaternion()
         talk = float(voice[(f - (0 if s > 0 else 4)) % N])
         for i, fn in enumerate(FINGERS):
             k = [RELAX[fn][n_] + (OPEN[fn][n_] - RELAX[fn][n_])*op for n_ in (0, 1)]
@@ -244,10 +284,10 @@ for f in range(N+1):
         pb.rotation_mode = 'QUATERNION'
         if f: q.make_compatible(pb.rotation_quaternion)
         pb.rotation_quaternion = q; pb.keyframe_insert('rotation_quaternion', frame=f)
-    for name, up in (('Chest', .45), ('RightArm', .55), ('LeftArm', .55)):      # rib cage and shoulders rise
-        pose[name].location = rest[name].inverted() @ V3(0, 0, breath*up); pose[name].keyframe_insert('location', frame=f)
-    pose['Hips'].location = rest['Hips'].inverted() @ V3(sway_h[f], 0, 0); pose['Hips'].keyframe_insert('location', frame=f)
-    kb.value = float(breath/.014); kb.keyframe_insert('value', frame=f)
+    for name, off in (('Chest', (0, 0, .007)), ('RightArm', (-.005, 0, .007)), ('LeftArm', (.005, 0, .007))):   # rib cage and shoulders rise
+        pose[name].location = rest[name].inverted() @ (V3(*off)*breath); pose[name].keyframe_insert('location', frame=f)
+    pose['Hips'].location = rest['Hips'].inverted() @ V3(sway_h[f], 0, drop); pose['Hips'].keyframe_insert('location', frame=f)
+    kb.value = breath; kb.keyframe_insert('value', frame=f)
 
 bpy.ops.wm.save_as_mainfile(filepath=f'joi-talk-{NAME}.blend', compress=True)
 bpy.ops.export_scene.gltf(filepath=f'joi-talk-{NAME}.glb', export_format='GLB', export_animation_mode='SCENE', export_force_sampling=True)
