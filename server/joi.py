@@ -43,7 +43,10 @@ MAX_REMEMBER_TURNS = int(os.getenv("MAX_REMEMBER_TURNS", "40"))
 PER_VISITOR_PER_MINUTE = int(os.getenv("PER_VISITOR_PER_MINUTE", "10"))
 PER_VISITOR_PER_DAY = int(os.getenv("PER_VISITOR_PER_DAY", "300"))
 MAX_DAILY_REPLIES = int(os.getenv("MAX_DAILY_REPLIES", "5000"))
-TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "20"))
+TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "40"))
+# Room for a story or a full explanation when someone asks for one; most replies are far shorter.
+MAX_REPLY_TOKENS = int(os.getenv("MAX_REPLY_TOKENS", "1000"))
+MAX_REPLY_CHARS = int(os.getenv("MAX_REPLY_CHARS", "5000"))
 FISH_TIMEOUT_SECONDS = float(os.getenv("FISH_TIMEOUT_SECONDS", "90"))
 # Questions that need live facts (weather, news, prices...) get a web search through OpenRouter,
 # which costs extra per search; WEB_SEARCH=off turns it off. Other questions are answered as before.
@@ -195,15 +198,28 @@ def speak(text: str, voice_id: str = "", *, model: str = FISH_MODEL) -> dict:
     return {"model": model, "audio": base64.b64encode(joined).decode(), "words": words}
 
 
-def clean(text: str) -> str:
-    """One line, no wrapping quotes, markdown or links, at most about 500 characters."""
+# A gesture written *like this* instead of [like this]; the pages act out the second form.
+STARRED_CUE = re.compile(r"\*((?:[a-z]+ly )?(?:nod|shak|tilt|wink|shrug|roll|smil|grin|smirk|laugh|giggl|chuckl|gasp|pout)[a-z]*(?: [a-z ]{1,30})?)\*", re.IGNORECASE)
+SENTENCE_END = re.compile(r"[.!?…]+[\"'”’)\]]*(?=\s|$)|[。！？]+[”’」）]*")
+
+
+def whole_sentences(line: str) -> str:
+    """The text up to the end of its last complete sentence."""
+    ends = [m.end() for m in SENTENCE_END.finditer(line)]
+    return line[:ends[-1]] if ends else line.rsplit(" ", 1)[0] + "…"
+
+
+def clean(text: str, cut: bool = False) -> str:
+    """One line, no wrapping quotes, markdown or links. If the model ran out of room (cut), or the text
+    is over MAX_REPLY_CHARS, it ends at a complete sentence."""
+    text = STARRED_CUE.sub(r"[\1]", text)
     line = " ".join(text.split())
     line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)            # [source](url) -> source
     line = re.sub(r"\s*\(?\bhttps?://\S+\)?", "", line)                # bare links
     line = re.sub(r"\*\*|__|(?<!\w)\*(?!\s)|(?<!\s)\*(?!\w)", "", line)
     line = re.sub(r"^[\s\"'“”‘’«»*_`#>-]+|[\s\"'“”‘’«»*_`]+$", "", line)
-    if len(line) > 500:
-        line = line[:500].rsplit(" ", 1)[0] + "…"
+    if cut or len(line) > MAX_REPLY_CHARS:
+        line = whole_sentences(line[:MAX_REPLY_CHARS])
     return line
 
 
@@ -245,6 +261,7 @@ def ask_model(turns: list[dict], zone: str = "", offset: int | None = None, memo
         context += " Web search results about the question are given below; use them for live facts, without links or citations."
     else:
         context += " You have no live data such as weather or news here; if a question needs it, say you can't look that up right now."
+    context += " If they ask for something long, such as a story, keep it under about 450 words and bring it to a proper end."
     if memory:
         context += (" What you remember about this person from your earlier conversations (use it naturally,"
                     " as a friend would; don't recite it): " + memory)
@@ -254,7 +271,7 @@ def ask_model(turns: list[dict], zone: str = "", offset: int | None = None, memo
         "model": MODEL,
         "messages": [{"role": "system", "content": voice.get()}, {"role": "system", "content": context},
                      *turns[:-1], {"role": "user", "content": asked}],
-        "max_tokens": 200,
+        "max_tokens": MAX_REPLY_TOKENS,
         "temperature": 0.7,
         # The model reasons before answering unless told not to; a spoken
         # reply this short does not need it, and it would add seconds.
@@ -270,7 +287,8 @@ def ask_model(turns: list[dict], zone: str = "", offset: int | None = None, memo
     })
     with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
         data = json.load(response)
-    return clean(data["choices"][0]["message"].get("content") or "")
+    choice = data["choices"][0]
+    return clean(choice["message"].get("content") or "", cut=choice.get("finish_reason") == "length")
 
 
 def remember(memory: str, turns: list[dict]) -> str:
@@ -345,7 +363,7 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             size = 0
-        if size <= 0 or size > (MAX_MESSAGE_CHARS * 4 + 64) * MAX_TURNS + MAX_MEMORY_CHARS * 4 + 4096 + 256:
+        if size <= 0 or size > (MAX_REPLY_CHARS * 4 + 64) * MAX_TURNS + MAX_MEMORY_CHARS * 4 + 4096 + 256:
             return self._send(413, {"error": "The message is too long."})
         try:
             raw = self.rfile.read(size).decode("utf-8")
@@ -384,7 +402,8 @@ class Handler(BaseHTTPRequestHandler):
                 turns = [*stored, turns[-1]]
             except Exception as error:  # noqa: BLE001 - Firestore down: answer from what the page sent
                 log.warning("account read failed: %s", error)
-        for t in turns[:-1]:  # earlier turns only give context; long ones are cut
+        # earlier turns only give context; long ones are cut, except the last answer ("go on")
+        for t in turns[:-2]:
             t["content"] = t["content"][:MAX_MESSAGE_CHARS * 2]
         # Cloud Run puts the caller's address first in X-Forwarded-For.
         visitor = (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip()
@@ -415,7 +434,7 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             size = 0
-        if size <= 0 or size > (MAX_MESSAGE_CHARS * 8 + 64) * MAX_REMEMBER_TURNS + MAX_MEMORY_CHARS * 4 + 256:
+        if size <= 0 or size > (MAX_REPLY_CHARS * 4 + 64) * MAX_REMEMBER_TURNS + MAX_MEMORY_CHARS * 4 + 256:
             return self._send(413, {"error": "Too much to remember at once."})
         try:
             sent = json.loads(self.rfile.read(size).decode("utf-8"))
