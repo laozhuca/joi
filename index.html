@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Joi — voice companion</title>
+  <link rel="stylesheet" href="style.css?v=13" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="avatar"></canvas>
+  </div>
+
+  <div id="loader" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <div class="loader-box">
+      <h2>Joi</h2>
+      <div class="bar"><div id="loadbar"></div></div>
+      <p id="loadtext">Loading Joi…</p>
+      <small>The first visit downloads about 105 MB; after that it loads from your browser's cache.</small>
+    </div>
+  </div>
+
+  <main id="panel">
+    <header>
+      <h1>Joi</h1>
+      <span id="status" class="status idle">idle</span>
+    </header>
+
+    <div id="log" aria-live="polite"></div>
+
+    <div id="interim"></div>
+
+    <div id="controls">
+      <button id="mic" class="mic" title="Tap to talk (Space)" aria-label="Talk">
+        <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg>
+      </button>
+      <form id="textform">
+        <input id="text" autocomplete="off" placeholder="…or type a message" />
+        <button type="submit">Send</button>
+      </form>
+    </div>
+
+    <div id="options">
+      <label><input type="checkbox" id="handsfree" checked /> Hands-free (listen again after Joi speaks)</label>
+    </div>
+  </main>
+
+  <script type="module" src="app.js?v=22"></script>
+</body>
+</html>

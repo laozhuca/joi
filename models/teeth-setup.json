@@ -1,0 +1,35 @@
+{
+ "about": "The teeth setup made by hand in teeth.html (saved 2026-12-14). The denture (models/parts/teeth.glb, rows split as in teeth.js) is placed in the head by the 'teeth' settings; the lower row sits at its 'lower' offset when the mouth is shut and turns about the hinge axis (through hinge, along x) by up to openDeg as the mouth opens. Lengths in mm in head coordinates (x to her left, y up, z forward), angles in degrees, sizes in percent; a denture model unit is 0.04 m at size 100 %. Rotation order YXZ (turn, tilt, roll).",
+ "teeth": {
+  "x": 0,
+  "y": 454.3,
+  "z": 112.5,
+  "tilt": 27.8,
+  "turn": 0,
+  "roll": 0,
+  "size": 92.5,
+  "width": 108.5,
+  "depth": 115
+ },
+ "lower": {
+  "x": 0,
+  "y": 2.8,
+  "z": -2.4
+ },
+ "hinge": {
+  "y": 490,
+  "z": 15.5,
+  "halfWidth": 62
+ },
+ "openDeg": 12.6,
+ "fit": {
+  "upperGapMm": 2.1,
+  "lowerGapAtFullOpenMm": 5.12,
+  "upperTipMissMm": 2.78,
+  "lowerTipMissAtFullOpenMm": 9.66,
+  "hingeToLowerTeethMm": 129,
+  "hingeToHeadLowerTeethMm": 124.8,
+  "overbiteMm": 2.81,
+  "overjetMm": 3.19
+ }
+}
