@@ -161,12 +161,21 @@ limits = Limits()
 speech_limits = Limits(SPEAK_PER_VISITOR_PER_MINUTE, SPEAK_PER_VISITOR_PER_DAY, MAX_DAILY_SPEECH)
 
 
-def speak(text: str, voice_id: str = "") -> dict:
+def speech_model(sent: dict) -> str:
+    """Only a server-verified Google sign-in can unlock Mira's paid voice."""
+    if sent.get("client") != "mira":
+        return FISH_MODEL
+    token = sent.get("token")
+    who = accounts.user(token) if token else None
+    return "s3-pro" if who and who.get("google_sign_in") else "s3-pro-free"
+
+
+def speak(text: str, voice_id: str = "", *, model: str = FISH_MODEL) -> dict:
     """One sentence in Joi's Fish Audio voice: {"audio": base64 MP3, "words": [[word, start, end], ...]}.
     voice_id is a Fish Audio voice the visitor chose on the page; FISH_VOICE when none."""
-    body = json.dumps({"text": text, "reference_id": voice_id or FISH_VOICE, "format": "mp3", "latency": "balanced"}).encode()
+    body = json.dumps({"text": text, "reference_id": voice_id or FISH_VOICE, "format": "mp3", "latency": "low" if model == "s3-pro" else "balanced"}).encode()
     request = urllib.request.Request(FISH_URL, data=body, method="POST", headers={
-        "Authorization": f"Bearer {FISH_API_KEY}", "Content-Type": "application/json", "model": FISH_MODEL})
+        "Authorization": f"Bearer {FISH_API_KEY}", "Content-Type": "application/json", "model": model})
     audio, alignments = [], {}
     with urllib.request.urlopen(request, timeout=FISH_TIMEOUT_SECONDS) as response:
         # Server-sent events: each carries an audio chunk and the latest word timings of its text chunk.
@@ -183,7 +192,7 @@ def speak(text: str, voice_id: str = "") -> dict:
              for _, (offset, a) in sorted(alignments.items()) for w in a.get("segments") or []]
     # The chunks are base64 of consecutive bytes: join the bytes, not the text.
     joined = b"".join(base64.b64decode(chunk) for chunk in audio)
-    return {"audio": base64.b64encode(joined).decode(), "words": words}
+    return {"model": model, "audio": base64.b64encode(joined).decode(), "words": words}
 
 
 def clean(text: str) -> str:
@@ -482,7 +491,7 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             size = 0
-        if size <= 0 or size > MAX_SPEAK_CHARS * 4 + 128:
+        if size <= 0 or size > MAX_SPEAK_CHARS * 4 + 8192:
             return self._send(413, {"error": "Too long to say at once."})
         try:
             raw = self.rfile.read(size).decode("utf-8")
@@ -502,7 +511,7 @@ class Handler(BaseHTTPRequestHandler):
         if refusal:
             return self._send(429, {"error": refusal})
         try:
-            self._send(200, speak(text, voice_id))
+            self._send(200, speak(text, voice_id, model=speech_model(sent)))
         except (urllib.error.URLError, TimeoutError, KeyError, ValueError, AttributeError) as error:
             log.warning("voice call failed: %s", error)
             self._send(502, {"error": "Joi's voice is unavailable."})

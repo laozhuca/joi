@@ -81,6 +81,10 @@ def user(token) -> dict | None:
     if not claims or not claims.get("sub"):
         return None
     found = {"uid": claims["sub"], "name": (claims.get("name") or "").split(" ")[0][:40]}
+    found["google_sign_in"] = (
+        claims.get("iss") == f"https://securetoken.google.com/{PROJECT}"
+        and (claims.get("firebase") or {}).get("sign_in_provider") == "google.com"
+    )
     with _lock:
         if len(_tokens) > 2000:
             _tokens.clear()
