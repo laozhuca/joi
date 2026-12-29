@@ -44,6 +44,7 @@ PER_VISITOR_PER_MINUTE = int(os.getenv("PER_VISITOR_PER_MINUTE", "10"))
 PER_VISITOR_PER_DAY = int(os.getenv("PER_VISITOR_PER_DAY", "300"))
 MAX_DAILY_REPLIES = int(os.getenv("MAX_DAILY_REPLIES", "5000"))
 TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "20"))
+FISH_TIMEOUT_SECONDS = float(os.getenv("FISH_TIMEOUT_SECONDS", "90"))
 # Questions that need live facts (weather, news, prices...) get a web search through OpenRouter,
 # which costs extra per search; WEB_SEARCH=off turns it off. Other questions are answered as before.
 WEB_SEARCH = os.getenv("WEB_SEARCH", "on").lower() not in ("off", "0", "false", "no")
@@ -167,7 +168,7 @@ def speak(text: str, voice_id: str = "") -> dict:
     request = urllib.request.Request(FISH_URL, data=body, method="POST", headers={
         "Authorization": f"Bearer {FISH_API_KEY}", "Content-Type": "application/json", "model": FISH_MODEL})
     audio, alignments = [], {}
-    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+    with urllib.request.urlopen(request, timeout=FISH_TIMEOUT_SECONDS) as response:
         # Server-sent events: each carries an audio chunk and the latest word timings of its text chunk.
         for line in response:
             line = line.decode("utf-8", "replace").strip()

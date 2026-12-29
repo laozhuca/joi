@@ -78,7 +78,7 @@ fi
 # when idle; the page wakes it on open, and the CPU boost speeds up starting.
 gcloud run deploy "${SERVICE}" --project="${PROJECT}" --region="${REGION}" --quiet \
   --source="${HERE}" --allow-unauthenticated \
-  --max-instances=1 --concurrency=40 --cpu=1 --memory=512Mi --timeout=30 --cpu-boost \
+  --max-instances=1 --concurrency=40 --cpu=1 --memory=512Mi --timeout=100 --cpu-boost \
   --set-secrets="${secrets}" \
   --update-env-vars="^@^ALLOWED_ORIGINS=${ORIGINS}@FIREBASE_PROJECT=${PROJECT}@FIRESTORE_DATABASE=${FIRESTORE_DATABASE:-joi-chat}@FISH_VOICE=${FISH_VOICE}@FISH_MODEL=${FISH_MODEL}" \
   --remove-env-vars=SYSTEM_PROMPT
